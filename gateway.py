@@ -1110,10 +1110,11 @@ class ZstdEngine:
                 err = self._lib.ZSTD_getErrorName(c_size).decode("utf-8", errors="ignore")
                 raise RuntimeError(f"Zstd compression error: {err}")
             return dst_buf.raw[:c_size]
-        # CLI fallback via -T4
+        # CLI fallback via -T2 (avoid saturating all 4 cores on Helio G25)
         cli_bin = "/data/data/com.termux/files/usr/bin/zstd"
         if os.path.exists(cli_bin):
-            p = subprocess.run([cli_bin, f"-{safe_level}", "-T4"], input=data, capture_output=True, timeout=15)
+            threads = os.environ.get("ZSTD_THREADS", "2")
+            p = subprocess.run([cli_bin, f"-{safe_level}", f"-T{threads}"], input=data, capture_output=True, timeout=15)
             if p.returncode == 0 and p.stdout:
                 return p.stdout
         raise RuntimeError("Zstandard engine is not available on this platform")
@@ -1141,7 +1142,8 @@ class ZstdEngine:
             return dst_buf.raw[:d_size]
         cli_bin = "/data/data/com.termux/files/usr/bin/zstd"
         if os.path.exists(cli_bin):
-            p = subprocess.run([cli_bin, "-d", "-T4"], input=compressed, capture_output=True, timeout=15)
+            threads = os.environ.get("ZSTD_THREADS", "2")
+            p = subprocess.run([cli_bin, "-d", f"-T{threads}"], input=compressed, capture_output=True, timeout=15)
             if p.returncode == 0 and p.stdout:
                 return p.stdout
         raise RuntimeError("Zstandard engine is not available on this platform")
@@ -6300,6 +6302,8 @@ _battery_watcher = _acc_controller
 
 
 _governor = ModelGovernor()
+MAX_BATCH_PAYLOAD_BYTES = int(os.environ.get("MAX_BATCH_PAYLOAD_MB", "50")) * 1024 * 1024
+_model_invocation_semaphore = threading.Semaphore(1)
 
 
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
@@ -8094,6 +8098,8 @@ _notebook_kernel_mgr = NotebookKernelManager()
 
 class MultiModalGatewayHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
+    rbufsize = 65536
 
     def handle_one_request(self):
 
@@ -8112,6 +8118,95 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             record_request_log(self.command, self.path, c, latency_ms, ip=client_ip, user_agent=ua, country=country, bytes_sent=s)
         except Exception:
             pass
+
+    def _is_batch_request(self) -> bool:
+        if "batch=true" in (self.path or "").lower():
+            return True
+        return (self.headers.get("X-Batch-Mode") or "").lower() == "true"
+
+    def _validate_batch_size(self, content_length: int) -> bool:
+        if content_length > MAX_BATCH_PAYLOAD_BYTES:
+            resp = json.dumps({
+                "error": "Payload Too Large",
+                "max_bytes": MAX_BATCH_PAYLOAD_BYTES,
+                "content_length": content_length,
+            }).encode("utf-8")
+            self.send_response(413)
+            self._send_cors_headers()
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(resp)))
+            self.end_headers()
+            self.wfile.write(resp)
+            return False
+        return True
+
+    def _write_chunk(self, data: bytes):
+        if data:
+            self.wfile.write(f"{len(data):x}\r\n".encode("ascii") + data + b"\r\n")
+            self.wfile.flush()
+
+    def _iter_multipart_files(self, content_length: int):
+        ct = self.headers.get("Content-Type") or ""
+        boundary = None
+        for part in ct.split(";"):
+            part = part.strip()
+            if part.lower().startswith("boundary="):
+                boundary = part.split("=", 1)[1].strip('"').encode("utf-8")
+                break
+        if not boundary or content_length <= 0:
+            return
+        delim = b"--" + boundary
+        remaining = content_length
+        buf = b""
+        chunk_size = 65536
+        started = False
+        while remaining > 0 or buf:
+            if remaining > 0 and len(buf) < chunk_size:
+                to_read = min(chunk_size, remaining)
+                chunk = self.rfile.read(to_read)
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+                buf += chunk
+            if not started:
+                idx = buf.find(delim)
+                if idx == -1:
+                    if remaining == 0:
+                        break
+                    buf = buf[-len(delim):]
+                    continue
+                buf = buf[idx + len(delim):]
+                started = True
+            if buf.startswith(b"--"):
+                break
+            if buf.startswith(b"\r\n"):
+                buf = buf[2:]
+            next_idx = buf.find(b"\r\n" + delim)
+            while next_idx == -1 and remaining > 0:
+                to_read = min(chunk_size, remaining)
+                chunk = self.rfile.read(to_read)
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+                buf += chunk
+                next_idx = buf.find(b"\r\n" + delim)
+            if next_idx == -1:
+                part_raw = buf
+                buf = b""
+            else:
+                part_raw = buf[:next_idx]
+                buf = buf[next_idx + 2 + len(delim):]
+            hdr_end = part_raw.find(b"\r\n\r\n")
+            if hdr_end == -1:
+                continue
+            hdr_bytes = part_raw[:hdr_end].decode("utf-8", errors="ignore")
+            data_bytes = part_raw[hdr_end + 4:]
+            filename = "file"
+            for line in hdr_bytes.split("\r\n"):
+                if "filename=" in line:
+                    filename = line.split("filename=", 1)[1].split(";", 1)[0].strip().strip('"')
+                    break
+            yield filename, data_bytes
 
     def _send_cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -14540,47 +14635,89 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
     def proxy_whisper(self):
         """High-Accuracy OpenAI Whisper Base.en Q5_1 STT backend with JIT Governor"""
         global _active_inferences, _active_daemon, _total_requests
+        is_batch = self._is_batch_request()
+        content_length = int(self.headers.get("Content-Length", 0))
+        if is_batch and not self._validate_batch_size(content_length):
+            return
+
         with _state_lock:
             _active_inferences += 1
             _active_daemon = "Whisper-Server (Base.en)"
 
-        port = _governor.acquire("whisper")
-        try:
-            content_length = int(self.headers.get("Content-Length", 0))
-            body = self.rfile.read(content_length) if content_length > 0 else b""
-            headers = {k: v for k, v in self.headers.items() if k.lower() not in ["host", "content-length"]}
+        with _model_invocation_semaphore:
+            port = _governor.acquire("whisper")
+            try:
+                content_type = (self.headers.get("Content-Type") or "").lower()
+                if is_batch and "multipart/form-data" in content_type:
+                    self.send_response(200)
+                    self._send_cors_headers()
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.end_headers()
+                    self._write_chunk(b"[")
+                    first = True
+                    for filename, file_bytes in self._iter_multipart_files(content_length):
+                        boundary = b"----BatchWhisperBoundary"
+                        part_body = (
+                            b"--" + boundary + b"\r\n"
+                            + f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'.encode("utf-8")
+                            + b"Content-Type: application/octet-stream\r\n\r\n"
+                            + file_bytes + b"\r\n--" + boundary + b"--\r\n"
+                        )
+                        req = urllib.request.Request(
+                            f"http://127.0.0.1:{port}/inference",
+                            data=part_body,
+                            headers={"Content-Type": f"multipart/form-data; boundary={boundary.decode()}"},
+                            method="POST",
+                        )
+                        try:
+                            with urllib.request.urlopen(req, timeout=120) as resp:
+                                item = json.loads(resp.read().decode("utf-8", errors="replace"))
+                                item["filename"] = filename
+                        except Exception as ex:
+                            item = {"filename": filename, "error": str(ex)}
+                        prefix = b"" if first else b","
+                        first = False
+                        self._write_chunk(prefix + json.dumps(item).encode("utf-8"))
+                    self._write_chunk(b"]")
+                    self.wfile.write(b"0\r\n\r\n")
+                    self.wfile.flush()
+                    return
 
-            req = urllib.request.Request(f"http://127.0.0.1:{port}/inference", data=body, headers=headers, method="POST")
-            with urllib.request.urlopen(req, timeout=120) as resp:
-                resp_body = resp.read()
-                self.send_response(resp.status)
+                body = self.rfile.read(content_length) if content_length > 0 else b""
+                headers = {k: v for k, v in self.headers.items() if k.lower() not in ["host", "content-length"]}
+
+                req = urllib.request.Request(f"http://127.0.0.1:{port}/inference", data=body, headers=headers, method="POST")
+                with urllib.request.urlopen(req, timeout=120) as resp:
+                    resp_body = resp.read()
+                    self.send_response(resp.status)
+                    self._send_cors_headers()
+                    for k, v in resp.headers.items():
+                        if k.lower() not in ["transfer-encoding", "content-length", "access-control-allow-origin"]:
+                            self.send_header(k, v)
+                    self.send_header("Content-Length", str(len(resp_body)))
+                    self.end_headers()
+                    self.wfile.write(resp_body)
+            except urllib.error.HTTPError as e:
+                err_body = e.read()
+                self.send_response(e.code)
                 self._send_cors_headers()
-                for k, v in resp.headers.items():
-                    if k.lower() not in ["transfer-encoding", "content-length", "access-control-allow-origin"]:
-                        self.send_header(k, v)
-                self.send_header("Content-Length", str(len(resp_body)))
+                self.send_header("Content-Type", "application/json")
                 self.end_headers()
-                self.wfile.write(resp_body)
-        except urllib.error.HTTPError as e:
-            err_body = e.read()
-            self.send_response(e.code)
-            self._send_cors_headers()
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(err_body)
-        except Exception as e:
-            self.send_response(502)
-            self._send_cors_headers()
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(json.dumps({"error": f"Whisper STT backend unreachable: {str(e)}"}).encode())
-        finally:
-            _governor.release("whisper")
-            with _state_lock:
-                _active_inferences = max(0, _active_inferences - 1)
-                if _active_inferences == 0:
-                    _active_daemon = "idle"
-                _total_requests += 1
+                self.wfile.write(err_body)
+            except Exception as e:
+                self.send_response(502)
+                self._send_cors_headers()
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"error": f"Whisper STT backend unreachable: {str(e)}"}).encode())
+            finally:
+                _governor.release("whisper")
+                with _state_lock:
+                    _active_inferences = max(0, _active_inferences - 1)
+                    if _active_inferences == 0:
+                        _active_daemon = "idle"
+                    _total_requests += 1
 
     def proxy_whisper_load(self):
         port = _governor.acquire("whisper")
@@ -15271,12 +15408,44 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
 
     def handle_zstd_compress(self):
         try:
+            is_batch = self._is_batch_request()
             content_length = int(self.headers.get("Content-Length", 0))
-            if content_length > 500 * 1024 * 1024:
+            if is_batch:
+                if not self._validate_batch_size(content_length):
+                    return
+            elif content_length > 500 * 1024 * 1024:
                 self.send_error(413, "Payload exceeds 500MB limit")
                 return
-            body = self.rfile.read(content_length) if content_length > 0 else b""
             content_type = (self.headers.get("Content-Type") or "").lower()
+            if is_batch and "multipart/form-data" in content_type:
+                safe_level = 3 if "level=3" in self.path or (self.headers.get("X-Zstd-Level") == "3") else 1
+                self.send_response(200)
+                self._send_cors_headers()
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                self._write_chunk(b"[")
+                first = True
+                for filename, file_bytes in self._iter_multipart_files(content_length):
+                    t0 = time.perf_counter()
+                    compressed = _zstd_engine.compress(file_bytes, level=safe_level)
+                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    item = {
+                        "filename": filename,
+                        "status": "success",
+                        "original_size": len(file_bytes),
+                        "compressed_size": len(compressed),
+                        "elapsed_ms": round(elapsed_ms, 2),
+                        "compressed_base64": base64.b64encode(compressed).decode("ascii"),
+                    }
+                    prefix = b"" if first else b","
+                    first = False
+                    self._write_chunk(prefix + json.dumps(item).encode("utf-8"))
+                self._write_chunk(b"]")
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+                return
+            body = self.rfile.read(content_length) if content_length > 0 else b""
 
             raw_bytes = body
             requested_level = 1
@@ -15385,12 +15554,46 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
 
     def handle_zstd_decompress(self):
         try:
+            is_batch = self._is_batch_request()
             content_length = int(self.headers.get("Content-Length", 0))
-            if content_length > 500 * 1024 * 1024:
+            if is_batch:
+                if not self._validate_batch_size(content_length):
+                    return
+            elif content_length > 500 * 1024 * 1024:
                 self.send_error(413, "Payload exceeds 500MB limit")
                 return
-            body = self.rfile.read(content_length) if content_length > 0 else b""
             content_type = (self.headers.get("Content-Type") or "").lower()
+            if is_batch and "multipart/form-data" in content_type:
+                self.send_response(200)
+                self._send_cors_headers()
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                self._write_chunk(b"[")
+                first = True
+                for filename, file_bytes in self._iter_multipart_files(content_length):
+                    t0 = time.perf_counter()
+                    try:
+                        decompressed = _zstd_engine.decompress(file_bytes)
+                        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                        item = {
+                            "filename": filename,
+                            "status": "success",
+                            "compressed_size": len(file_bytes),
+                            "decompressed_size": len(decompressed),
+                            "elapsed_ms": round(elapsed_ms, 2),
+                            "decompressed_base64": base64.b64encode(decompressed).decode("ascii"),
+                        }
+                    except Exception as ex:
+                        item = {"filename": filename, "status": "error", "error": str(ex)}
+                    prefix = b"" if first else b","
+                    first = False
+                    self._write_chunk(prefix + json.dumps(item).encode("utf-8"))
+                self._write_chunk(b"]")
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+                return
+            body = self.rfile.read(content_length) if content_length > 0 else b""
 
             raw_compressed = body
             output_format = "binary"
