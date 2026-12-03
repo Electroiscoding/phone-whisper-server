@@ -27,7 +27,6 @@
 | **Sovereign SQL Database** | SQLite3 + Microsecond WAL Engine | Python / SQLite3 | `POST /v1/dashboard/db/sql` | <1ms |
 | **Vector Embeddings** | BAAI BGE-Small-en-v1.5 (896-d) | `llama.cpp` | `POST /v1/embeddings` | ~2–3s |
 | **Cross-Encoder Rerank** | BAAI BGE-Reranker-Base | `llama.cpp` | `POST /v1/rerank` | ~10–12s |
-| **Neural RecSys** | Two-Tower (ItemTower + UserTower + MiniLM) | PyTorch / ARM | `POST /v1/recommend` | <1.5ms |
 | **Computer Vision** | Google MediaPipe Spatial AI | ARM CPU | `POST /v1/vision/{task}` | ~5–50ms |
 | **Swades Agent** | Autonomous ReAct Loop + GitHub PRs | Node.js | `POST /v1/agent/submit` | Multi-step Async |
 | **Battery Guard (ACC)** | Advanced Charging Controller (70-80%) | Native Kernel / dumpsys | `GET /v1/acc/info` & `POST /v1/acc/control` | <0.01ms |
@@ -281,3 +280,27 @@ func main() {
 ---
 
 *PhoneWhisper AI is 100% open-source, private, and offline-first.*
+
+---
+
+## Nikolinus Sovereign Backend Stack (PostgreSQL 18 + Auth + DB + Functions + Storage)
+
+All four **Nikolinus** microservices run natively on the phone node backed by **PostgreSQL 18.7** (`127.0.0.1:5432`) and are exposed over the public internet via the gateway (`:8080`), Cloudflare Tunnel, and `https://phone-whisper-server.pages.dev`:
+
+| Service | Local Port | Public Base Path | Capabilities |
+| :--- | :--- | :--- | :--- |
+| **Authentication** | `4001` | `/authentication/*` | `POST /signup`, `/signin`, `/refresh`, `/signout`, `/anonymous`, `/google`, `/phone/send`, `/phone/verify`, `GET`/`PATCH`/`DELETE /me` (JWT HS256 + refresh rotation) |
+| **Database** | `4002` | `/database/*` | `POST`/`PUT`/`PATCH`/`GET`/`DELETE /doc/*`, `POST /query`, `POST /count`, `POST /batch`, `POST /watch` (SSE real-time `LISTEN/NOTIFY`), `PUT /rules` |
+| **Functions** | `4003` | `/functions/*` | `POST /call/:name` (`hello`, `count`, `cleanupExpired`, `gdprWipe`) |
+| **Storage** | `4004` | `/storage/*` | `PUT`/`POST /object/*`, `GET /object/*` (Byte-Range `206`), `GET /meta/*`, `DELETE /object/*`, `GET /list`, `PUT /rules` |
+
+### Chat & Identity Access Rules (Pre-Configured)
+- `profiles`: `read: auth`, `write: owner` (username lookup & profile management)
+- `chats`: `read: member`, `write: member` (strict member-only room access)
+- `chats/*/messages`: `read: member`, `write: member` (member-only messages & SSE watch)
+- `chat-media` (storage): `read: auth`, `write: owner`
+- `avatars` (storage): `read: public`, `write: owner`
+
+### Startup & Supervision
+- Start/restart Postgres + all 4 Nikolinus services: `~/start_nikolinus.sh`
+- Runtime: Node.js 24 (`~/nikolinus-runner/`) with untouched `~/nikolinus/` source + `libshm_fix.so` for Android PostgreSQL IPC.
