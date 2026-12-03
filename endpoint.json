@@ -1,9 +1,9 @@
 {
-  "endpoint": "https://executive-interface-widespread-treasury.trycloudflare.com",
-  "inference": "https://executive-interface-widespread-treasury.trycloudflare.com/inference",
-  "telemetry": "https://executive-interface-widespread-treasury.trycloudflare.com/telemetry",
+  "endpoint": "https://nature-apollo-moderator-meaningful.trycloudflare.com",
+  "inference": "https://nature-apollo-moderator-meaningful.trycloudflare.com/inference",
+  "telemetry": "https://nature-apollo-moderator-meaningful.trycloudflare.com/telemetry",
   "phone_lan_ip": "http://192.168.29.2:8080",
   "mode": "dual_worldwide_and_local",
   "port": 8080,
-  "updated_at": "2026-12-02T19:11:00Z"
+  "updated_at": "2026-12-03T08:47:20Z"
 }
