@@ -5687,6 +5687,12 @@ def _spawn_swades_worker(job_id):
     print(f"[SWADES] Launched native Swades harness thread for job {job_id}")
 
 
+try:
+    from torus_bpe import GPT2BPE as _GPT2BPE
+    _torus_bpe = _GPT2BPE("/data/data/com.termux/files/home/gpt2_bpe.json")
+except Exception:
+    _torus_bpe = None
+
 class ModelGovernor:
     """
     Ground-Truth Dynamic Memory Governor.
@@ -5792,6 +5798,32 @@ class ModelGovernor:
                 ],
                 "log": f"{self.home}/llama_rerank.log",
                 "env": {"LD_LIBRARY_PATH": f"{self.home}/llama.cpp/build/bin:{self.prefix}/lib"}
+            },
+            "torus_02": {
+                "name": "Xerv-AI/Torus-0.2 (360M Circular LM)",
+                "label": "Torus 0.2 (Chat)",
+                "port": 8004,
+                "cmd": [
+                    f"{self.home}/torus-server",
+                    "-m", f"{self.home}/models/torus-0.2-q4_0.toru",
+                    "--port", "8004",
+                    "-t", "4"
+                ],
+                "log": f"{self.home}/torus_02.log",
+                "env": {}
+            },
+            "torus_05": {
+                "name": "Xerv-AI/Torus-0.5 (464M Circular GQA)",
+                "label": "Torus 0.5 (Chat)",
+                "port": 8005,
+                "cmd": [
+                    f"{self.home}/torus-server",
+                    "-m", f"{self.home}/models/torus-0.5-q4_0.toru",
+                    "--port", "8005",
+                    "-t", "4"
+                ],
+                "log": f"{self.home}/torus_05.log",
+                "env": {}
             }
         }
 
@@ -6802,7 +6834,7 @@ def _telemetry_background_loop():
 
             # Process Matrix (Non-Blocking Snapshot)
             process_table = []
-            for k in ["whisper", "qwen_chat", "bge_rerank", "bge_embed"]:
+            for k in ["whisper", "qwen_chat", "torus_02", "torus_05", "bge_rerank", "bge_embed"]:
                 cfg = _governor.registry[k]
                 port = cfg["port"]
                 alive = is_port_alive(port)
@@ -6814,7 +6846,7 @@ def _telemetry_background_loop():
                 cpu_p = cpu_total if is_inferencing else (0.1 if alive else 0.0)
 
                 process_table.append({
-                    "name": "whisper-server" if k == "whisper" else "llama-server",
+                    "name": "whisper-server" if k == "whisper" else ("torus-server" if k.startswith("torus") else "llama-server"),
                     "label": cfg["name"],
                     "pid": pid,
                     "cpu": cpu_p,
@@ -14228,7 +14260,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             "governor": _governor.get_status(),
             "modes": {
                 "stt": {"endpoint": "/v1/audio/transcriptions", "model": "OpenAI Whisper Base.en Q5_1 (JIT Active)", "status": "ACTIVE"},
-                "slm_chat": {"endpoint": "/v1/chat/completions", "model": "Qwen 2.5 0.5B Instruct (JIT Active)", "status": "ACTIVE"},
+                "slm_chat": {"endpoint": "/v1/chat/completions", "model": "Qwen 2.5 0.5B / Xerv-AI Torus-0.2 / Xerv-AI Torus-0.5 (JIT Active)", "models": ["qwen2.5-0.5b-instruct", "torus-0.2", "torus-0.5"], "controls": ["early_exit_conf (0.0-1.0)", "early_exit_rate (0.0-1.0)", "temperature", "top_k", "rep_penalty"], "status": "ACTIVE"},
                 "embeddings": {"endpoint": "/v1/embeddings", "model": "BAAI BGE-Small-en-v1.5 (JIT Active)", "status": "ACTIVE"},
                 "reranker": {"endpoint": "/v1/rerank", "model": "BAAI BGE-Reranker-Base (JIT Active)", "status": "ACTIVE"},
                 "tts": {
@@ -14707,21 +14739,180 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
     def proxy_llama_chat(self):
         """Token-by-Token Real-Time SSE Streamer for Qwen 2.5 SLM Chat with JIT Governor"""
         global _active_inferences, _active_daemon, _total_requests
+        content_length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(content_length) if content_length > 0 else b"{}"
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except Exception:
+            payload = {}
+
+        model_req = str(payload.get("model", "")).lower()
+        if "torus-0.5" in model_req or "torus_05" in model_req or "torus05" in model_req:
+            gov_key = "torus_05"
+            daemon_label = "Torus 0.5 (Chat)"
+            model_id = "Xerv-AI/Torus-0.5"
+        elif "torus" in model_req:
+            gov_key = "torus_02"
+            daemon_label = "Torus 0.2 (Chat)"
+            model_id = "Xerv-AI/Torus-0.2"
+        else:
+            gov_key = "qwen_chat"
+            daemon_label = "Qwen 2.5 SLM (Chat)"
+            model_id = "Qwen 2.5 0.5B"
+
         with _state_lock:
             _active_inferences += 1
-            _active_daemon = "Qwen 2.5 SLM (Chat)"
+            _active_daemon = daemon_label
 
         acquired = False
         try:
+            if gov_key in ("torus_02", "torus_05"):
+                if _torus_bpe is None:
+                    raise RuntimeError("GPT2BPE tokenizer not loaded")
+                port = _governor.acquire(gov_key)
+                acquired = True
+                msgs = payload.get("messages") or []
+                if msgs:
+                    parts = []
+                    for m in msgs:
+                        role = m.get("role", "user")
+                        cnt = m.get("content", "")
+                        if role == "system":
+                            parts.append(cnt)
+                        elif role == "user":
+                            parts.append(f"### Instruction:\n{cnt}\n\n### Response:\n")
+                        else:
+                            parts.append(cnt + "\n")
+                    prompt_txt = "\n".join(parts)
+                else:
+                    prompt_txt = str(payload.get("prompt", ""))
+
+                toks = _torus_bpe.encode(prompt_txt)
+                max_toks = int(payload.get("max_tokens", 96))
+                temp = float(payload.get("temperature", 0.5))
+                top_k = int(payload.get("top_k", 35))
+                rep_pen = float(payload.get("rep_penalty", payload.get("repetition_penalty", 1.15)))
+                if "early_exit_conf" in payload:
+                    ee_conf = max(0.0, min(1.0, float(payload["early_exit_conf"])))
+                elif self.headers.get("X-Early-Exit-Conf"):
+                    ee_conf = max(0.0, min(1.0, float(self.headers.get("X-Early-Exit-Conf"))))
+                elif "early_exit_rate" in payload:
+                    r_tgt = max(0.0, min(1.0, float(payload["early_exit_rate"])))
+                    ee_conf = 0.0 if r_tgt <= 0.0 else max(0.05, min(0.95, 0.70 - 0.60 * r_tgt))
+                else:
+                    ee_conf = 0.35
+
+                is_streaming = bool(payload.get("stream", False))
+                t_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/generate",
+                    data=json.dumps({
+                        "tokens": toks,
+                        "max_tokens": max_toks,
+                        "temperature": temp,
+                        "top_k": top_k,
+                        "rep_penalty": rep_pen,
+                        "early_exit_conf": ee_conf,
+                        "stream": is_streaming,
+                    }).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(t_req, timeout=180) as t_resp:
+                    if is_streaming:
+                        self.send_response(200)
+                        self._send_cors_headers()
+                        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                        self.send_header("Cache-Control", "no-cache, no-transform")
+                        self.send_header("Connection", "keep-alive")
+                        self.send_header("X-Accel-Buffering", "no")
+                        self.end_headers()
+                        cid = f"chatcmpl-{int(time.time())}"
+                        created = int(time.time())
+                        while True:
+                            raw_line = t_resp.readline()
+                            if not raw_line:
+                                break
+                            line = raw_line.decode("utf-8", errors="ignore").strip()
+                            if not line.startswith("data: "):
+                                continue
+                            ev = json.loads(line[6:])
+                            if ev.get("done"):
+                                gen_cnt = int(ev.get("generated", 0))
+                                ee_cnt = int(ev.get("early_exits", 0))
+                                tps = float(ev.get("tok_per_sec", 0.0))
+                                _metrics_tracker.record_inference(model_id, max(0.1, float(ev.get("elapsed_sec", 0.1))), tok_per_sec=tps, token_count=gen_cnt)
+                                fin = {
+                                    "id": cid,
+                                    "object": "chat.completion.chunk",
+                                    "created": created,
+                                    "model": model_id,
+                                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                                    "torus_telemetry": {
+                                        "early_exit_conf": ee_conf,
+                                        "early_exits": ee_cnt,
+                                        "generated": gen_cnt,
+                                        "early_exit_rate": round(ee_cnt / max(1, gen_cnt), 4),
+                                        "tok_per_sec": round(tps, 3),
+                                    },
+                                }
+                                self.wfile.write(f"data: {json.dumps(fin)}\n\ndata: [DONE]\n\n".encode("utf-8"))
+                                self.wfile.flush()
+                                break
+                            elif "token" in ev:
+                                piece = _torus_bpe.decode([int(ev["token"])])
+                                chunk = {
+                                    "id": cid,
+                                    "object": "chat.completion.chunk",
+                                    "created": created,
+                                    "model": model_id,
+                                    "choices": [{"index": 0, "delta": {"content": piece}, "finish_reason": None}],
+                                }
+                                self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode("utf-8"))
+                                self.wfile.flush()
+                        return
+
+                    t_res = json.loads(t_resp.read().decode("utf-8"))
+
+                gen_toks = t_res.get("tokens", [])
+                gen_text = _torus_bpe.decode(gen_toks)
+                gen_cnt = int(t_res.get("generated", len(gen_toks)))
+                ee_cnt = int(t_res.get("early_exits", 0))
+                tps = float(t_res.get("tok_per_sec", 0.0))
+                _metrics_tracker.record_inference(model_id, max(0.1, float(t_res.get("elapsed_sec", 0.1))), tok_per_sec=tps, token_count=gen_cnt)
+
+                oai_resp = json.dumps({
+                    "id": f"chatcmpl-{int(time.time())}",
+                    "object": "chat.completion",
+                    "created": int(time.time()),
+                    "model": model_id,
+                    "choices": [{
+                        "index": 0,
+                        "message": {"role": "assistant", "content": gen_text},
+                        "finish_reason": "stop",
+                    }],
+                    "usage": {
+                        "prompt_tokens": len(toks),
+                        "completion_tokens": gen_cnt,
+                        "total_tokens": len(toks) + gen_cnt,
+                    },
+                    "torus_telemetry": {
+                        "early_exit_conf": ee_conf,
+                        "early_exits": ee_cnt,
+                        "generated": gen_cnt,
+                        "early_exit_rate": round(ee_cnt / max(1, gen_cnt), 4),
+                        "tok_per_sec": round(tps, 3),
+                    },
+                }).encode("utf-8")
+                self.send_response(200)
+                self._send_cors_headers()
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(oai_resp)))
+                self.end_headers()
+                self.wfile.write(oai_resp)
+                return
+
             port = _governor.acquire("qwen_chat")
             acquired = True
-            content_length = int(self.headers.get("Content-Length", 0))
-            body = self.rfile.read(content_length) if content_length > 0 else b"{}"
-
-            try:
-                payload = json.loads(body.decode("utf-8"))
-            except Exception:
-                payload = {}
 
             is_streaming = payload.get("stream", True)
             payload["stream"] = is_streaming
@@ -14787,7 +14978,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps({"error": f"LLM backend error: {str(e)}", "status": 503}).encode())
         finally:
             if acquired:
-                _governor.release("qwen_chat")
+                _governor.release(gov_key)
             with _state_lock:
                 _active_inferences = max(0, _active_inferences - 1)
                 if _active_inferences == 0:
