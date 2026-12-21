@@ -182,6 +182,7 @@
   const statusDot = document.getElementById('statusDot');
   let history = [];
   let eeConf = 0.35;
+  let activeCtrl = null;
 
   function syncUI() {
     const m = modelSel.value;
@@ -226,10 +227,16 @@
 
   async function sendMsg(e) {
     e.preventDefault();
+    if (activeCtrl) {
+      activeCtrl.abort();
+      return;
+    }
     const text = promptEl.value.trim();
     if (!text) return;
     promptEl.value = '';
-    sendBtn.disabled = true;
+    activeCtrl = new AbortController();
+    sendBtn.innerHTML = '&#9632;';
+    sendBtn.title = 'Stop';
     addMsg('user', text);
     history.push({ role: 'user', content: text });
     const bot = addMsg('bot', '...');
@@ -239,6 +246,7 @@
       const res = await fetch('/v1/chat/completions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: activeCtrl.signal,
         body: JSON.stringify({
           model,
           messages: history,
@@ -261,9 +269,11 @@
         bot.d.appendChild(meta);
       }
     } catch (err) {
-      bot.b.textContent = 'Error: ' + err.message;
+      bot.b.textContent = err.name === 'AbortError' ? '[Paused]' : ('Error: ' + err.message);
     } finally {
-      sendBtn.disabled = false;
+      activeCtrl = null;
+      sendBtn.innerHTML = '&#8593;';
+      sendBtn.title = 'Send';
       chatEl.scrollTop = chatEl.scrollHeight;
     }
   }
