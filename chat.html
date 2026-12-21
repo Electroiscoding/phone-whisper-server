@@ -10,8 +10,8 @@
 <style>
   :root {
     --bg: #000000;
-    --pill: #1f1f23;
-    --surface: #121215;
+    --pill: #1c1c20;
+    --surface: #111114;
     --border: #27272a;
     --fg: #ffffff;
     --muted: #8e8e93;
@@ -26,31 +26,57 @@
   .app {
     display: flex; flex-direction: column; height: 100dvh; max-width: 540px;
     margin: 0 auto; position: relative;
-    background: radial-gradient(120% 42% at 50% 100%, rgba(221,131,67,0.14) 0%, rgba(0,0,0,0) 70%), #000;
+    background: radial-gradient(120% 40% at 50% 100%, rgba(221,131,67,0.12) 0%, rgba(0,0,0,0) 70%), #000;
   }
   header {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 14px 18px; flex-shrink: 0;
+    padding: 14px 16px; flex-shrink: 0; position: relative;
   }
-  .left-head { display: flex; align-items: center; gap: 14px; }
+  .left-head { display: flex; align-items: center; gap: 12px; }
   .icon-btn {
     background: none; border: none; color: var(--fg); cursor: pointer;
-    display: flex; align-items: center; justify-content: center; padding: 4px;
+    display: flex; align-items: center; justify-content: center; padding: 6px;
   }
-  .model-wrap { display: flex; align-items: center; gap: 6px; }
+  .model-trigger {
+    background: none; border: none; color: var(--fg); cursor: pointer;
+    display: flex; align-items: center; gap: 7px; padding: 4px 6px;
+  }
   .brand-tag {
     font-family: 'Major Mono Display', monospace; font-size: 13px;
     letter-spacing: 0.14em; color: var(--fg);
   }
-  .model-select {
-    background: transparent; border: none; color: var(--muted);
-    font-family: 'Barlow Semi Condensed', sans-serif; font-size: 16px; font-weight: 600;
-    cursor: pointer; outline: none;
+  .model-name {
+    font-family: 'Barlow Semi Condensed', sans-serif; font-size: 16px;
+    font-weight: 600; color: var(--muted);
   }
-  .model-select option { background: #121215; color: #fff; }
-  .right-head { display: flex; align-items: center; gap: 14px; }
+  .right-head { display: flex; align-items: center; gap: 10px; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--copper); box-shadow: 0 0 8px var(--copper); }
   .dot.offline { background: #ef4444; box-shadow: none; }
+
+  .menu-pop {
+    display: none; position: absolute; top: 56px; left: 16px; right: 16px;
+    max-width: 320px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 18px; padding: 10px; z-index: 40;
+    box-shadow: 0 18px 40px rgba(0,0,0,0.8);
+  }
+  .menu-pop.open { display: block; }
+  .menu-item {
+    width: 100%; background: none; border: none; color: var(--muted);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 11px 12px; border-radius: 12px; cursor: pointer;
+    font-family: 'Barlow Semi Condensed', sans-serif; font-size: 16px; font-weight: 600;
+  }
+  .menu-item.active { background: var(--pill); color: var(--fg); }
+  .menu-item small { font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--copper); }
+  .ee-row {
+    margin-top: 8px; padding: 10px 12px 6px; border-top: 1px solid var(--border);
+  }
+  .ee-row-head {
+    display: flex; justify-content: space-between; margin-bottom: 8px;
+    font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--muted);
+  }
+  .ee-row-head span { color: var(--copper); }
+  .ee-row input[type=range] { width: 100%; accent-color: var(--copper); }
 
   main {
     flex: 1; overflow-y: auto; padding: 12px 18px 18px;
@@ -61,19 +87,12 @@
     font-family: 'Barlow Semi Condensed', sans-serif; font-weight: 500;
     font-size: 32px; letter-spacing: -0.01em; color: var(--fg);
   }
-  .hero-pill {
-    display: inline-block; margin-top: 16px; padding: 9px 18px;
-    background: var(--pill); border-radius: 999px; border: none;
-    color: #d4d4d8; font-family: 'Barlow Semi Condensed', sans-serif;
-    font-size: 14px; font-weight: 500; cursor: pointer;
-  }
-
   .msg { display: flex; flex-direction: column; gap: 6px; animation: fade .16s ease-out; }
   @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
   .msg.user { align-items: flex-end; }
   .msg.user .bubble {
     background: var(--pill); color: var(--fg); padding: 10px 16px;
-    border-radius: 20px; max-width: 82%; font-size: 16px; line-height: 1.4;
+    border-radius: 20px; max-width: 84%; font-size: 16px; line-height: 1.4;
   }
   .msg.bot { align-items: flex-start; }
   .msg.bot .bubble {
@@ -83,30 +102,11 @@
   .meta { font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--muted); }
   .meta span { color: var(--copper); }
 
-  .dock { padding: 6px 16px calc(14px + env(safe-area-inset-bottom)); flex-shrink: 0; }
-  .ee-drawer {
-    display: none; align-items: center; justify-content: space-between; gap: 12px;
-    background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
-    padding: 10px 14px; margin-bottom: 10px;
-  }
-  .ee-drawer.open { display: flex; }
-  .ee-drawer label { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--muted); white-space: nowrap; }
-  .ee-drawer input[type=range] { flex: 1; accent-color: var(--copper); }
-  .ee-val { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--copper); min-width: 34px; text-align: right; }
-
-  .pills { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 12px; }
-  .pill {
-    background: transparent; border: none; color: var(--muted);
-    font-family: 'Barlow Semi Condensed', sans-serif; font-size: 14px; font-weight: 600;
-    padding: 8px 16px; border-radius: 999px; cursor: pointer; transition: .15s;
-  }
-  .pill.active { background: var(--pill); color: var(--fg); }
-  .pill.ee { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--copper); }
-
+  .dock { padding: 8px 14px calc(14px + env(safe-area-inset-bottom)); flex-shrink: 0; }
   .input-bar {
     display: flex; align-items: flex-end; gap: 10px;
     background: var(--pill); border: 1px solid var(--border);
-    border-radius: 26px; padding: 10px 14px 10px 16px;
+    border-radius: 26px; padding: 10px 14px 10px 18px;
     transition: border-color .15s;
   }
   .input-bar:focus-within { border-color: rgba(221,131,67,0.45); }
@@ -117,11 +117,10 @@
   }
   .input-bar textarea::placeholder { color: var(--muted); }
   .send-btn {
-    width: 32px; height: 32px; border-radius: 50%; border: none;
+    width: 34px; height: 34px; border-radius: 50%; border: none;
     background: transparent; color: var(--fg); font-size: 18px; cursor: pointer;
     display: flex; align-items: center; justify-content: center; flex-shrink: 0;
   }
-  .send-btn:disabled { opacity: 0.3; cursor: default; }
 </style>
 </head>
 <body>
@@ -131,14 +130,10 @@
       <button class="icon-btn" onclick="clearChat()" title="New Chat">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8h16M4 16h16"/></svg>
       </button>
-      <div class="model-wrap">
+      <button class="model-trigger" onclick="toggleMenu(event)">
         <span class="brand-tag">XERV</span>
-        <select class="model-select" id="modelSelect" onchange="syncUI()">
-          <option value="torus-0.5">Torus 0.5</option>
-          <option value="torus-0.2">Torus 0.2</option>
-          <option value="qwen2.5-0.5b-instruct">Qwen 2.5</option>
-        </select>
-      </div>
+        <span class="model-name" id="modelLabel">Torus 0.5 ▾</span>
+      </button>
     </div>
     <div class="right-head">
       <button class="icon-btn" onclick="clearChat()" title="Reset">
@@ -146,31 +141,26 @@
       </button>
       <span class="dot" id="statusDot"></span>
     </div>
+
+    <div class="menu-pop" id="menuPop" onclick="event.stopPropagation()">
+      <button class="menu-item active" data-m="torus-0.5" onclick="pickModel('torus-0.5')">Torus 0.5 <small>464M</small></button>
+      <button class="menu-item" data-m="torus-0.2" onclick="pickModel('torus-0.2')">Torus 0.2 <small>360M</small></button>
+      <button class="menu-item" data-m="qwen2.5-0.5b-instruct" onclick="pickModel('qwen2.5-0.5b-instruct')">Qwen 2.5 <small>0.5B</small></button>
+      <div class="ee-row" id="eeRow">
+        <div class="ee-row-head">EARLY EXIT CONF <span id="eeVal">0.35</span></div>
+        <input type="range" id="eeSlider" min="0" max="1" step="0.05" value="0.35" oninput="updateEE(this.value)" />
+      </div>
+    </div>
   </header>
 
   <main id="chat">
     <div class="hero" id="hero">
       <h1 id="heroTitle">XERV Torus 0.5</h1>
-      <button class="hero-pill" id="heroPill" onclick="toggleEE()">Tune Early Exit</button>
     </div>
   </main>
 
   <div class="dock">
-    <div class="ee-drawer" id="eeDrawer">
-      <label>EARLY EXIT</label>
-      <input type="range" id="eeSlider" min="0" max="1" step="0.05" value="0.35" oninput="updateEE(this.value)" />
-      <span class="ee-val" id="eeVal">0.35</span>
-    </div>
-
-    <div class="pills">
-      <button class="pill active" id="chatPill" onclick="cycleModel()">Chat</button>
-      <button class="pill ee" id="eeBtn" onclick="toggleEE()">EE 0.35</button>
-    </div>
-
     <form class="input-bar" onsubmit="sendMsg(event)">
-      <button class="icon-btn" type="button" onclick="toggleEE()" title="Early Exit Controls">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>
-      </button>
       <textarea id="promptInput" rows="1" placeholder="Ask Torus 0.5" autocomplete="off" oninput="autoGrow(this)" onkeydown="handleKey(event)"></textarea>
       <button class="send-btn" id="sendBtn" type="submit">&#8593;</button>
     </form>
@@ -180,38 +170,38 @@
 <script>
   const chatEl = document.getElementById('chat');
   const heroEl = document.getElementById('hero');
-  const modelSel = document.getElementById('modelSelect');
   const promptEl = document.getElementById('promptInput');
   const sendBtn = document.getElementById('sendBtn');
   const statusDot = document.getElementById('statusDot');
+  const menuPop = document.getElementById('menuPop');
+  let currentModel = 'torus-0.5';
   let history = [];
   let eeConf = 0.35;
   let activeCtrl = null;
 
+  function toggleMenu(e) {
+    e.stopPropagation();
+    menuPop.classList.toggle('open');
+  }
+  document.addEventListener('click', () => menuPop.classList.remove('open'));
+
+  function pickModel(m) {
+    currentModel = m;
+    syncUI();
+    menuPop.classList.remove('open');
+  }
   function syncUI() {
-    const m = modelSel.value;
-    const isTorus = m.startsWith('torus');
-    const label = m === 'torus-0.5' ? 'Torus 0.5' : (m === 'torus-0.2' ? 'Torus 0.2' : 'Qwen 2.5');
+    const isTorus = currentModel.startsWith('torus');
+    const label = currentModel === 'torus-0.5' ? 'Torus 0.5' : (currentModel === 'torus-0.2' ? 'Torus 0.2' : 'Qwen 2.5');
+    document.getElementById('modelLabel').textContent = `${label} ▾`;
     promptEl.placeholder = `Ask ${label}`;
     document.getElementById('heroTitle').textContent = isTorus ? `XERV ${label}` : 'Qwen 2.5';
-    document.getElementById('heroPill').style.display = isTorus ? 'inline-block' : 'none';
-    document.getElementById('eeBtn').style.display = isTorus ? 'inline-block' : 'none';
-    if (!isTorus) document.getElementById('eeDrawer').classList.remove('open');
-  }
-  function cycleModel() {
-    const opts = ['torus-0.5', 'torus-0.2', 'qwen2.5-0.5b-instruct'];
-    modelSel.value = opts[(opts.indexOf(modelSel.value) + 1) % opts.length];
-    syncUI();
-  }
-  function toggleEE() {
-    if (!modelSel.value.startsWith('torus')) modelSel.value = 'torus-0.5';
-    syncUI();
-    document.getElementById('eeDrawer').classList.toggle('open');
+    document.getElementById('eeRow').style.display = isTorus ? 'block' : 'none';
+    document.querySelectorAll('.menu-item').forEach(b => b.classList.toggle('active', b.dataset.m === currentModel));
   }
   function updateEE(v) {
     eeConf = parseFloat(v);
     document.getElementById('eeVal').textContent = eeConf.toFixed(2);
-    document.getElementById('eeBtn').textContent = `EE ${eeConf.toFixed(2)}`;
   }
   function autoGrow(el) {
     el.style.height = 'auto';
@@ -257,12 +247,8 @@
     sendBtn.title = 'Stop';
     addMsg('user', text);
     history.push({ role: 'user', content: text });
-    const bot = addMsg('bot', '...');
-    const t0 = Date.now();
-    const timer = setInterval(() => {
-      bot.b.textContent = `... ${((Date.now() - t0) / 1000).toFixed(0)}s`;
-    }, 1000);
-    const model = modelSel.value;
+    const bot = addMsg('bot', '');
+    const model = currentModel;
 
     try {
       const res = await fetch('/v1/chat/completions', {
@@ -272,30 +258,56 @@
         body: JSON.stringify({
           model,
           messages: history,
-          max_tokens: 48,
+          max_tokens: 96,
           temperature: 0.5,
           early_exit_conf: eeConf,
-          stream: false
+          stream: true
         })
       });
-      clearInterval(timer);
-      const data = await res.json();
-      const reply = data?.choices?.[0]?.message?.content?.trim() || data?.error || 'No response';
-      bot.b.textContent = reply;
-      history.push({ role: 'assistant', content: reply });
-      if (data.torus_telemetry) {
-        const t = data.torus_telemetry;
-        const pct = Math.round((t.early_exit_rate || 0) * 100);
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      let fullText = '';
+      let lastTelem = null;
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop();
+        for (const raw of lines) {
+          const line = raw.trim();
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (payload === '[DONE]') continue;
+          try {
+            const ev = JSON.parse(payload);
+            const delta = ev?.choices?.[0]?.delta?.content;
+            if (delta) {
+              fullText += delta;
+              bot.b.textContent = fullText;
+              chatEl.scrollTop = chatEl.scrollHeight;
+            }
+            if (ev.torus_telemetry) lastTelem = ev.torus_telemetry;
+          } catch (_) {}
+        }
+      }
+      if (!fullText) bot.b.textContent = '...';
+      history.push({ role: 'assistant', content: fullText });
+      if (lastTelem) {
+        const pct = Math.round((lastTelem.early_exit_rate || 0) * 100);
         const meta = document.createElement('div');
         meta.className = 'meta';
-        meta.innerHTML = `<span>${model}</span> • ${t.tok_per_sec} tok/s • EE ${pct}% (conf ${t.early_exit_conf})`;
+        meta.innerHTML = `<span>${model}</span> • ${lastTelem.tok_per_sec} tok/s • EE ${pct}% (conf ${lastTelem.early_exit_conf})`;
         bot.d.appendChild(meta);
       }
     } catch (err) {
-      clearInterval(timer);
-      bot.b.textContent = err.name === 'AbortError' ? '[Paused]' : ('Error: ' + err.message);
+      if (err.name === 'AbortError') {
+        if (!bot.b.textContent) bot.b.textContent = '[Paused]';
+      } else {
+        bot.b.textContent = 'Error: ' + err.message;
+      }
     } finally {
-      clearInterval(timer);
       activeCtrl = null;
       sendBtn.innerHTML = '&#8593;';
       sendBtn.title = 'Send';
