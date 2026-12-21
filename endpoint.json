@@ -1,9 +1,9 @@
 {
-  "endpoint": "https://humanity-cricket-conventions-quoted.trycloudflare.com",
-  "inference": "https://humanity-cricket-conventions-quoted.trycloudflare.com/inference",
-  "telemetry": "https://humanity-cricket-conventions-quoted.trycloudflare.com/telemetry",
+  "endpoint": "https://suburban-wiley-deserve-instruments.trycloudflare.com",
+  "inference": "https://suburban-wiley-deserve-instruments.trycloudflare.com/inference",
+  "telemetry": "https://suburban-wiley-deserve-instruments.trycloudflare.com/telemetry",
   "phone_lan_ip": "http://192.168.29.2:8080",
   "mode": "dual_worldwide_and_local",
   "port": 8080,
-  "updated_at": "2026-12-13T17:59:55Z"
+  "updated_at": "2026-12-21T10:35:08Z"
 }
