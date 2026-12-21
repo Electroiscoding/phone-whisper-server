@@ -130,9 +130,9 @@
       <div class="model-wrap">
         <span class="brand-tag">XERV</span>
         <select class="model-select" id="modelSelect" onchange="syncUI()">
-          <option value="torus-0.5">Torus 0.5 ▾</option>
-          <option value="torus-0.2">Torus 0.2 ▾</option>
-          <option value="qwen2.5-0.5b-instruct">Qwen 2.5 ▾</option>
+          <option value="torus-0.5">Torus 0.5</option>
+          <option value="torus-0.2">Torus 0.2</option>
+          <option value="qwen2.5-0.5b-instruct">Qwen 2.5</option>
         </select>
       </div>
     </div>
@@ -146,8 +146,8 @@
 
   <main id="chat">
     <div class="hero" id="hero">
-      <h1>XERV Torus</h1>
-      <button class="hero-pill" onclick="toggleEE()">Tune Early Exit</button>
+      <h1 id="heroTitle">XERV Torus 0.5</h1>
+      <button class="hero-pill" id="heroPill" onclick="toggleEE()">Tune Early Exit</button>
     </div>
   </main>
 
@@ -186,10 +186,13 @@
 
   function syncUI() {
     const m = modelSel.value;
+    const isTorus = m.startsWith('torus');
     const label = m === 'torus-0.5' ? 'Torus 0.5' : (m === 'torus-0.2' ? 'Torus 0.2' : 'Qwen 2.5');
     promptEl.placeholder = `Ask ${label}`;
-    document.getElementById('eeBtn').style.display = m.startsWith('torus') ? 'inline-block' : 'none';
-    if (!m.startsWith('torus')) document.getElementById('eeDrawer').classList.remove('open');
+    document.getElementById('heroTitle').textContent = isTorus ? `XERV ${label}` : 'Qwen 2.5';
+    document.getElementById('heroPill').style.display = isTorus ? 'inline-block' : 'none';
+    document.getElementById('eeBtn').style.display = isTorus ? 'inline-block' : 'none';
+    if (!isTorus) document.getElementById('eeDrawer').classList.remove('open');
   }
   function cycleModel() {
     const opts = ['torus-0.5', 'torus-0.2', 'qwen2.5-0.5b-instruct'];
