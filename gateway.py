@@ -16391,9 +16391,46 @@ def restart_cloudflared_tunnel():
         "timestamp": int(time.time())
     }
 
+def _sync_endpoint_github(url):
+    home = os.environ.get("HOME", "/data/data/com.termux/files/home")
+    repo = os.path.join(home, "phone-whisper-server")
+    wt = os.path.join(home, ".pws_sync")
+    if not os.path.isdir(os.path.join(repo, ".git")):
+        return False
+    env = os.environ.copy()
+    env["PATH"] = "/data/data/com.termux/files/usr/bin:" + env.get("PATH", "")
+    env["GIT_SSH_COMMAND"] = "ssh -o StrictHostKeyChecking=no"
+    try:
+        with open(os.path.join(home, "current_url.txt"), "w") as f:
+            f.write(url)
+        subprocess.run(["git", "worktree", "remove", "-f", wt], cwd=repo, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        subprocess.run(["rm", "-rf", wt], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        subprocess.run(["git", "fetch", "origin", "main"], cwd=repo, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25)
+        subprocess.run(["git", "worktree", "add", "--detach", wt, "origin/main"], cwd=repo, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        ep_data = {
+            "endpoint": url,
+            "inference": f"{url}/inference",
+            "telemetry": f"{url}/telemetry",
+            "phone_lan_ip": "http://192.168.29.2:8080",
+            "mode": "dual_worldwide_and_local",
+            "port": 8080,
+            "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        with open(os.path.join(wt, "endpoint.json"), "w") as f:
+            json.dump(ep_data, f, indent=2)
+        subprocess.run(["git", "add", "endpoint.json"], cwd=wt, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        subprocess.run(["git", "commit", "-m", f"chore(tunnel): Auto-sync live endpoint [{url}]"], cwd=wt, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        p = subprocess.run(["git", "push", "origin", "HEAD:main"], cwd=wt, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+        subprocess.run(["git", "worktree", "remove", "-f", wt], cwd=repo, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        return p.returncode == 0
+    except Exception:
+        return False
+
+
 def start_tunnel_registration_daemon():
     def _worker():
         last_registered = None
+        last_github_url = None
         consecutive_failures = 0
         time.sleep(3)
         while True:
@@ -16418,6 +16455,9 @@ def start_tunnel_registration_daemon():
                                 last_registered = url
                     except Exception:
                         pass
+                    if url != last_github_url:
+                        if _sync_endpoint_github(url):
+                            last_github_url = url
                 else:
                     consecutive_failures += 1
                     if consecutive_failures >= 8:
