@@ -48,7 +48,7 @@ h1{margin:0;font-size:32px;letter-spacing:2px;font-style:italic}h1 i{color:#35e0
 <div class="tb"><button id="tc">CAM</button><button id="tm">SOUND</button></div>
 <div id="lob"><h1>FC 27 <i>ONLINE</i></h1>
 <div id="m0"><div class="row"><button class="big" id="hb">HOST ROOM</button></div><div class="row" style="margin-top:10px"><input id="code" maxlength="5" placeholder="CODE" autocapitalize="characters"><button class="big" id="jb">JOIN</button></div></div>
-<div id="m1" style="display:none"><div style="font-size:12px;opacity:.8">ROOM CODE</div><div id="rc"></div>
+<div id="m1" style="display:none"><div style="font-size:12px;opacity:.8">ROOM CODE</div><div id="rc"></div><button id="shl" style="margin:4px 0 8px;padding:7px 14px;background:#16233f;border-color:#2c4170">COPY LINK</button>
 <div class="grid"><div class="col"><div>HOME</div><button class="seat" data-s="0">OUTFIELD 1</button><button class="seat" data-s="1">OUTFIELD 2</button><button class="seat" data-s="2">OUTFIELD 3</button><button class="seat" data-s="3">GOALKEEPER</button></div>
 <div class="col"><div>AWAY</div><button class="seat" data-s="4">OUTFIELD 1</button><button class="seat" data-s="5">OUTFIELD 2</button><button class="seat" data-s="6">OUTFIELD 3</button><button class="seat" data-s="7">GOALKEEPER</button></div></div>
 <div id="hc"><div class="row" style="margin-top:8px"><div class="seg" data-g="len"><button data-v="120">2:00</button><button data-v="180" class="a">3:00</button><button data-v="300">5:00</button></div><div class="seg" data-g="night"><button data-v="1" class="a">NIGHT</button><button data-v="0">SUNSET</button></div></div><button class="big" id="go" style="margin-top:8px">KICK OFF</button></div>
@@ -281,7 +281,7 @@ R.setAnimationLoop(now=>{const dt=Math.min(.05,(now-last)/1000);last=now;const s
 if(G.st!=='LOBBY'){if(NET.host){acc+=dt;let n=0;while(acc>=DT&&n++<4){sim(DT);if(++tick%2===0)bcast();acc-=DT}if(n>=4)acc=0}else{G.t+=dt;interp(now)}if(++hf%6===0)hud()}else G.t+=dt;
 if(!G.paused)render(dt)});
 const msg=s=>{$('#msg').textContent=s};
-function showRoom(){$('#m0').style.display='none';$('#m1').style.display='block';$('#rc').textContent=NET.code;$('#hc').style.display=NET.host?'block':'none';$('#wt').style.display=NET.host?'none':'block';msg('')}
+function showRoom(){$('#m0').style.display='none';$('#m1').style.display='block';$('#rc').textContent=NET.code;$('#hc').style.display=NET.host?'block':'none';$('#wt').style.display=NET.host?'none':'block';msg('');try{history.replaceState(null,'',location.pathname+'?room='+NET.code)}catch(e){}}
 function renderRoom(m){NET.seats=m.seats;G.len=m.len;G.night=m.night;setLight(m.night);document.querySelectorAll('.seat').forEach(b=>{const o=m.seats[+b.dataset.s];b.classList.toggle('me',o===NET.id);b.classList.toggle('tk',!!o&&o!==NET.id);b.dataset.o=o?'1':'';b.style.opacity=o&&o!==NET.id?.6:1});
 document.querySelectorAll('.seg').forEach(s=>s.querySelectorAll('button').forEach(b=>b.classList.toggle('a',+b.dataset.v===G[s.dataset.g])))}
 function bl(){const m={t:'lob',seats:NET.seats,len:G.len,night:G.night};for(const id in NET.conns)if(NET.conns[id].open)NET.conns[id].send(m);renderRoom(m)}
@@ -304,7 +304,7 @@ pr.on('open',id=>{NET.peer=pr;NET.id=id;NET.host=false;NET.code=code;const c=pr.
 c.on('open',()=>{ok=true;showRoom()});c.on('data',onClient);c.on('close',()=>leave('Host disconnected'));c.on('error',()=>leave('Connection error'))});
 pr.on('error',e=>{NET.hc=null;msg(e.type==='peer-unavailable'?'Room not found':'Network error: '+e.type)})}
 function leave(m=''){try{NET.peer&&NET.peer.destroy()}catch(e){}Object.assign(NET,{peer:null,conns:{},hc:null,host:false,id:'host'});NET.seats=Array(8).fill(null);SN.length=0;EV.length=0;for(const p of P)S.remove(p.o.g);P=[];myP=null;mySeat=-1;G.st='LOBBY';ctxK='';
-$('#end').style.display='none';$('#lob').style.display='flex';$('#m0').style.display='block';$('#m1').style.display='none';$('#pg').textContent='';msg(m)}
+$('#end').style.display='none';$('#lob').style.display='flex';$('#m0').style.display='block';$('#m1').style.display='none';$('#pg').textContent='';msg(m);try{history.replaceState(null,'',location.pathname)}catch(e){}}
 function buildMatch(cfg){for(const p of P)S.remove(p.o.g);P=[];NET.seats=cfg.seats;G.len=cfg.len;setLight(cfg.night);ENDED=false;
 cfg.seats.forEach((o,i)=>{if(o)mk(i)});mySeat=NET.seats.indexOf(NET.id);myP=pBy(mySeat)||null;INP.length=0;for(let i=0;i<8;i++)INP[i]=i===mySeat?inp:{x:0,y:0,spr:false};
 Object.assign(G,{sc:[0,0],half:1,time:0,dir:[1,-1],cam:0,crowd:0,conc:0});ctxK='';SN.length=0;$('#lob').style.display='none';$('#end').style.display='none';
@@ -339,7 +339,9 @@ $('#hb').addEventListener('click',()=>{snd.init();hostRoom()});
 $('#jb').addEventListener('click',()=>{snd.init();joinRoom($('#code').value)});
 $('#go').addEventListener('click',startMatch);
 $('#lv').addEventListener('click',()=>leave());
+$('#shl').addEventListener('click',async()=>{const u=location.origin+location.pathname+'?room='+NET.code;if(navigator.share){try{await navigator.share({title:'FC 27 Online',text:'Join my FC 27 room: '+NET.code,url:u});return}catch(e){}}try{await navigator.clipboard.writeText(u);$('#shl').textContent='COPIED!';setTimeout(()=>$('#shl').textContent='COPY LINK',1500)}catch(e){msg(u)}});
 $('#mn').addEventListener('click',()=>leave());
 document.addEventListener('contextmenu',e=>e.preventDefault());
 addEventListener('resize',rs);if(window.visualViewport)visualViewport.addEventListener('resize',rs);rs();
+const _rm=new URLSearchParams(location.search).get('room');if(_rm&&_rm.trim().length>=5){$('#code').value=_rm.trim().toUpperCase().slice(0,5);joinRoom(_rm)}
 </script></body></html>
