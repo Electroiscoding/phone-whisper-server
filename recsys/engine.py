@@ -140,6 +140,145 @@ class RecsysEngine:
         self.day_array = np.arange(len(self.F)) // PER_DAY
         self.embedder = None
 
+        self.frostbite_model = None
+        self.frostbite_ckpt = None
+        fb_path = os.path.join(data_dir, "frostbite_nextgen.pt")
+        if HAVE_TORCH and os.path.exists(fb_path):
+            try:
+                ckpt = torch.load(fb_path, map_location="cpu", weights_only=False)
+                nn = torch.nn
+                class _FrostbiteRanker(nn.Module):
+                    def __init__(self, tfidf_dim, tab_dim):
+                        super().__init__()
+                        self.text_head = nn.Linear(tfidf_dim, 1)
+                        self.tab_net = nn.Sequential(
+                            nn.Linear(tab_dim, 64),
+                            nn.LayerNorm(64),
+                            nn.SiLU(),
+                            nn.Linear(64, 32),
+                            nn.LayerNorm(32),
+                            nn.SiLU(),
+                            nn.Linear(32, 1),
+                        )
+                        self.register_buffer("w_text", torch.tensor(0.60))
+                        self.register_buffer("w_tab", torch.tensor(0.40))
+
+                    def forward(self, x_tfidf, x_tab):
+                        return (self.w_text * self.text_head(x_tfidf).squeeze(-1)
+                                + self.w_tab * self.tab_net(x_tab).squeeze(-1))
+
+                fb_m = _FrostbiteRanker(ckpt["tfidf_dim"], ckpt["tab_dim"])
+                fb_m.load_state_dict(ckpt["model_state_dict"])
+                fb_m.eval()
+                self.frostbite_model = fb_m
+                self.frostbite_ckpt = ckpt
+            except Exception as exc:
+                print(f"[Frostbite] Failed to load frostbite_nextgen.pt: {exc}")
+
+    def _score_frostbite(self, posts):
+        import re, math, datetime
+        ckpt = self.frostbite_ckpt
+        vocab = ckpt["tfidf_vocabulary"]
+        idf = np.asarray(ckpt["tfidf_idf"], dtype=np.float32)
+        n_docs = len(posts)
+        X_tfidf = np.zeros((n_docs, ckpt["tfidf_dim"]), dtype=np.float32)
+        token_re = re.compile(r"(?u)\b\w\w+\b")
+
+        for i, p in enumerate(posts):
+            txt = str(p.get("text", "") or "").lower()
+            words = token_re.findall(txt)
+            ngrams = words + [f"{words[j]} {words[j+1]}" for j in range(len(words) - 1)]
+            counts = {}
+            for g in ngrams:
+                idx = vocab.get(g)
+                if idx is not None:
+                    counts[idx] = counts.get(idx, 0) + 1
+            if counts:
+                for idx, cnt in counts.items():
+                    X_tfidf[i, idx] = (1.0 + math.log(cnt)) * idf[idx]
+                norm = float(np.linalg.norm(X_tfidf[i]))
+                if norm > 1e-12:
+                    X_tfidf[i] /= norm
+
+        with torch.no_grad():
+            text_scores = self.frostbite_model.text_head(torch.from_numpy(X_tfidf)).squeeze(-1).numpy()
+
+        author_stats = ckpt.get("author_stats", {})
+        gm = float(author_stats.get("__global_mean__", 0.5))
+        cols = ckpt["feature_columns"]
+        X_tab = np.zeros((n_docs, len(cols)), dtype=np.float32)
+        col_idx = {c: j for j, c in enumerate(cols)}
+
+        for i, p in enumerate(posts):
+            raw = str(p.get("text", "") or "")
+            w_list = raw.split()
+            tlen = len(raw)
+            wcnt = len(w_list)
+            cat_l = str(p.get("category", "vague") or "vague").strip().lower()
+            if cat_l == "tech":
+                cat_l = "technology"
+            elif cat_l == "arts":
+                cat_l = "arts & culture"
+            email = str(p.get("author", "") or "").strip().lower()
+            ast = author_stats.get(email, {})
+            ts_ms = float(p.get("timestamp") or 0)
+            hour = datetime.datetime.utcfromtimestamp(ts_ms / 1000.0).hour if ts_ms > 0 else 12
+            dow = datetime.datetime.utcfromtimestamp(ts_ms / 1000.0).weekday() if ts_ms > 0 else 0
+            upper = sum(1 for c in raw if c.isupper())
+            digits = sum(1 for c in raw if c.isdigit())
+            non_ascii = sum(1 for c in raw if ord(c) > 127)
+            letters = sum(1 for c in raw if c.isalpha())
+            g_pen = 0.35 if (letters >= 12 and (upper / max(1, letters)) > 0.65) else 0.0
+            has_art = float(bool(p.get("hasArtifact") or "```" in raw))
+            is_vid = float(bool(p.get("isVideo") or p.get("mediaType") == "video"))
+            meta_sc = float(p.get("metadataScore") or 0.60)
+
+            vals = {
+                "text_len": tlen,
+                "log_text_len": math.log1p(tlen),
+                "word_count": wcnt,
+                "unique_word_ratio": len(set(w.lower() for w in w_list)) / max(1, wcnt),
+                "avg_word_len": tlen / max(1, wcnt),
+                "line_count": raw.count("\n") + 1,
+                "sentence_count": len(re.findall(r"[.!?]+", raw)) + 1,
+                "has_code": float("```" in raw),
+                "has_url": float(bool(re.search(r"https?://", raw))),
+                "has_heading": float(bool(re.search(r"(?m)^#{1,3}\s", raw))),
+                "has_bullets": float(bool(re.search(r"(?m)^\s*[-*•]\s", raw))),
+                "mention_count": len(re.findall(r"@\w+", raw)),
+                "hashtag_count": len(re.findall(r"#\w+", raw)),
+                "question_marks": raw.count("?"),
+                "exclam_marks": raw.count("!"),
+                "upper_ratio": upper / max(1, tlen),
+                "digit_ratio": digits / max(1, tlen),
+                "non_ascii_ratio": non_ascii / max(1, tlen),
+                "has_artifact": has_art,
+                "is_video": is_vid,
+                "grammar_penalty": g_pen,
+                "metadata_score": meta_sc,
+                "hour_sin": math.sin(2 * math.pi * hour / 24.0),
+                "hour_cos": math.cos(2 * math.pi * hour / 24.0),
+                "dow": float(dow),
+                f"cat_{cat_l}": 1.0,
+                "author_prior_eq": float(ast.get("mean_eq", gm)),
+                "author_max_eq": float(ast.get("max_eq", gm)),
+                "author_post_count": math.log1p(int(ast.get("count", 0))),
+                "author_like_rate": float(ast.get("mean_likes", 0.0)),
+                "author_dwell_rate": float(ast.get("mean_dwell", 0.0)),
+                "oof_text_eq": float(text_scores[i]),
+            }
+            for k, v in vals.items():
+                if k in col_idx:
+                    X_tab[i, col_idx[k]] = float(v)
+
+        mean = np.asarray(ckpt["scaler_mean"], dtype=np.float32)
+        scale = np.asarray(ckpt["scaler_scale"], dtype=np.float32)
+        X_tab = (X_tab - mean) / np.where(scale == 0, 1.0, scale)
+
+        with torch.no_grad():
+            raw_pred = self.frostbite_model(torch.from_numpy(X_tfidf), torch.from_numpy(X_tab)).numpy()
+        return raw_pred.tolist()
+
     def forward_item(self, x):
         h = _relu(x @ self.it_w0.T + self.it_b0)
         o = h @ self.it_w2.T + self.it_b2
@@ -251,6 +390,23 @@ class RecsysEngine:
 
         u = self.forward_user(aff_arr, h, demo_arr)[0]
         raw_scores = (item_embs @ u).tolist()
+        if self.frostbite_model is not None:
+            fb_scores = self._score_frostbite(posts)
+            cat_strengths = [
+                float(aff_arr[0] + aff_arr[1] + aff_arr[2]),
+                float(aff_arr[3] + aff_arr[4] + aff_arr[5]),
+                float(aff_arr[6] + aff_arr[7] + aff_arr[8]),
+                float(aff_arr[9] + aff_arr[10] + aff_arr[11]),
+                float(aff_arr[12] + aff_arr[13] + aff_arr[14]),
+            ]
+            max_aff = max(cat_strengths) if max(cat_strengths) > 0 else 1.0
+            blended = []
+            for idx_p, (fb_s, tw_s) in enumerate(zip(fb_scores, raw_scores)):
+                c_idx = int(np.argmax(cat_one_hot[idx_p])) if cat_one_hot[idx_p].sum() > 0 else -1
+                aff_boost = (cat_strengths[c_idx] / max_aff) * 0.30 if c_idx >= 0 else 0.0
+                fb_norm = float(np.tanh((fb_s - 0.55) * 1.15))
+                blended.append(0.75 * fb_norm + aff_boost + 0.10 * float(tw_s))
+            raw_scores = blended
 
         import time
         now_ts = time.time() * 1000.0
@@ -484,8 +640,8 @@ class RecsysEngine:
     def stats(self):
         return {
             "status": "ok",
-            "model": "two-tower-recsys",
-            "version": "1.0",
+            "model": "frostbite-nextgen" if self.frostbite_model is not None else "two-tower-recsys",
+            "version": "2.0" if self.frostbite_model is not None else "1.0",
             "posts_indexed": NI,
             "embedding_dim": 128,
             "device": "cpu",
