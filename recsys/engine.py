@@ -383,13 +383,25 @@ class RecsysEngine:
 
         aff_arr = np.array(aff, dtype=np.float32)
         demo_arr = np.array(demo or [0.0, 1.0, 0.0, 0.0], dtype=np.float32)
+        valid_hist = []
         if hist_ids:
-            h = self.F[hist_ids].mean(axis=0)
+            for hid in hist_ids:
+                try:
+                    idx_h = int(hid)
+                    if 0 <= idx_h < self.F.shape[0]:
+                        valid_hist.append(idx_h)
+                except (TypeError, ValueError):
+                    pass
+        if valid_hist:
+            h = self.F[valid_hist].mean(axis=0)
         else:
             h = np.zeros(self.F.shape[1], dtype=np.float32)
 
         u = self.forward_user(aff_arr, h, demo_arr)[0]
         raw_scores = (item_embs @ u).tolist()
+        fb_norm_list = None
+        aff_boost_list = None
+        tw_score_list = None
         if self.frostbite_model is not None:
             fb_scores = self._score_frostbite(posts)
             cat_strengths = [
@@ -401,11 +413,17 @@ class RecsysEngine:
             ]
             max_aff = max(cat_strengths) if max(cat_strengths) > 0 else 1.0
             blended = []
+            fb_norm_list = []
+            aff_boost_list = []
+            tw_score_list = []
             for idx_p, (fb_s, tw_s) in enumerate(zip(fb_scores, raw_scores)):
                 c_idx = int(np.argmax(cat_one_hot[idx_p])) if cat_one_hot[idx_p].sum() > 0 else -1
                 aff_boost = (cat_strengths[c_idx] / max_aff) * 0.30 if c_idx >= 0 else 0.0
                 fb_norm = float(np.tanh((fb_s - 0.55) * 1.15))
                 blended.append(0.75 * fb_norm + aff_boost + 0.10 * float(tw_s))
+                fb_norm_list.append(fb_norm)
+                aff_boost_list.append(aff_boost)
+                tw_score_list.append(float(tw_s))
             raw_scores = blended
 
         import time
@@ -423,6 +441,10 @@ class RecsysEngine:
             # Store pure raw cosine similarity bounded strictly in [-1.0, 1.0]
             raw_val = float(raw_s)
             item["raw_score"] = round(raw_val, 4)
+            if fb_norm_list is not None:
+                item["fb_norm"] = round(fb_norm_list[i], 4)
+                item["aff_boost"] = round(aff_boost_list[i], 4)
+                item["tw_score"] = round(tw_score_list[i], 4)
             item["cosine_similarity"] = round(raw_val, 4)
             item["_orig_idx"] = i
 
@@ -553,10 +575,14 @@ class RecsysEngine:
     def recommend(self, aff, hist_ids=None, demo=None, seen=None, today=59, n=10, fresh=0.01, div=0.05, eps=0.1, posts=None):
         if posts:
             ranked = self.rank_posts(posts, aff=aff, hist_ids=hist_ids, demo=demo, top_k=n)
-            status = "warm" if len(hist_ids or []) >= 3 else "cold"
+            aff_sum = float(np.sum(np.array(aff, dtype=np.float32))) if aff is not None else 0.0
+            status = "warm" if (len(hist_ids or []) >= 3 or aff_sum >= 3.0) else "cold"
             return {
                 "status": "ok",
+                "model": "frostbite-nextgen" if self.frostbite_model is not None else "two-tower",
+                "version": "2.0" if self.frostbite_model is not None else "1.0",
                 "user_status": status,
+                "aff_sum": round(aff_sum, 4),
                 "total_recs": len(ranked),
                 "count": len(ranked),
                 "posts": ranked,
@@ -573,8 +599,17 @@ class RecsysEngine:
         aff_arr = np.array(aff, dtype=np.float32)
         demo_arr = np.array(demo, dtype=np.float32)
 
+        valid_hist = []
         if hist_ids:
-            h = self.F[hist_ids].mean(axis=0)
+            for hid in hist_ids:
+                try:
+                    idx_h = int(hid)
+                    if 0 <= idx_h < self.F.shape[0]:
+                        valid_hist.append(idx_h)
+                except (TypeError, ValueError):
+                    pass
+        if valid_hist:
+            h = self.F[valid_hist].mean(axis=0)
         else:
             h = np.zeros(self.F.shape[1], dtype=np.float32)
 
