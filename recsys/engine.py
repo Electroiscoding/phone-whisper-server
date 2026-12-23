@@ -141,9 +141,29 @@ class RecsysEngine:
         self.embedder = None
 
         self.frostbite_model = None
+        self.frostbite_np = None
         self.frostbite_ckpt = None
+        fb_npz = os.path.join(data_dir, "frostbite_nextgen_np.npz")
         fb_path = os.path.join(data_dir, "frostbite_nextgen.pt")
-        if HAVE_TORCH and os.path.exists(fb_path):
+        if os.path.exists(fb_npz):
+            try:
+                import json as _json
+                npz = np.load(fb_npz, allow_pickle=False)
+                meta = _json.loads(str(npz["meta_json"]))
+                self.frostbite_np = {k: npz[k].astype(np.float32) for k in npz.files if k not in ("meta_json", "scaler_mean", "scaler_scale", "tfidf_idf")}
+                self.frostbite_ckpt = {
+                    "tfidf_dim": meta["tfidf_dim"],
+                    "tab_dim": meta["tab_dim"],
+                    "feature_columns": meta["feature_columns"],
+                    "author_stats": meta["author_stats"],
+                    "tfidf_vocabulary": meta["tfidf_vocabulary"],
+                    "scaler_mean": npz["scaler_mean"],
+                    "scaler_scale": npz["scaler_scale"],
+                    "tfidf_idf": npz["tfidf_idf"],
+                }
+            except Exception as exc:
+                print(f"[Frostbite] Failed to load frostbite_nextgen_np.npz: {exc}")
+        if self.frostbite_np is None and HAVE_TORCH and os.path.exists(fb_path):
             try:
                 ckpt = torch.load(fb_path, map_location="cpu", weights_only=False)
                 nn = torch.nn
@@ -200,8 +220,12 @@ class RecsysEngine:
                 if norm > 1e-12:
                     X_tfidf[i] /= norm
 
-        with torch.no_grad():
-            text_scores = self.frostbite_model.text_head(torch.from_numpy(X_tfidf)).squeeze(-1).numpy()
+        if self.frostbite_np is not None:
+            w = self.frostbite_np
+            text_scores = (X_tfidf @ w["text_head_weight"].T + w["text_head_bias"]).squeeze(-1)
+        else:
+            with torch.no_grad():
+                text_scores = self.frostbite_model.text_head(torch.from_numpy(X_tfidf)).squeeze(-1).numpy()
 
         author_stats = ckpt.get("author_stats", {})
         gm = float(author_stats.get("__global_mean__", 0.5))
@@ -274,6 +298,20 @@ class RecsysEngine:
         mean = np.asarray(ckpt["scaler_mean"], dtype=np.float32)
         scale = np.asarray(ckpt["scaler_scale"], dtype=np.float32)
         X_tab = (X_tab - mean) / np.where(scale == 0, 1.0, scale)
+
+        if self.frostbite_np is not None:
+            w = self.frostbite_np
+            def _ln(x, gamma, beta, eps=1e-5):
+                m = x.mean(axis=-1, keepdims=True)
+                v = x.var(axis=-1, keepdims=True)
+                return ((x - m) / np.sqrt(v + eps)) * gamma + beta
+            def _silu(x):
+                return x / (1.0 + np.exp(-np.clip(x, -60.0, 60.0)))
+            h = _silu(_ln(X_tab @ w["tab_net_0_weight"].T + w["tab_net_0_bias"], w["tab_net_1_weight"], w["tab_net_1_bias"]))
+            h = _silu(_ln(h @ w["tab_net_3_weight"].T + w["tab_net_3_bias"], w["tab_net_4_weight"], w["tab_net_4_bias"]))
+            tab_out = (h @ w["tab_net_6_weight"].T + w["tab_net_6_bias"]).squeeze(-1)
+            raw_pred = float(w["w_text"]) * text_scores + float(w["w_tab"]) * tab_out
+            return raw_pred.tolist()
 
         with torch.no_grad():
             raw_pred = self.frostbite_model(torch.from_numpy(X_tfidf), torch.from_numpy(X_tab)).numpy()
@@ -402,7 +440,7 @@ class RecsysEngine:
         fb_norm_list = None
         aff_boost_list = None
         tw_score_list = None
-        if self.frostbite_model is not None:
+        if self.frostbite_np is not None or self.frostbite_model is not None:
             fb_scores = self._score_frostbite(posts)
             cat_strengths = [
                 float(aff_arr[0] + aff_arr[1] + aff_arr[2]),
@@ -579,8 +617,8 @@ class RecsysEngine:
             status = "warm" if (len(hist_ids or []) >= 3 or aff_sum >= 3.0) else "cold"
             return {
                 "status": "ok",
-                "model": "frostbite-nextgen" if self.frostbite_model is not None else "two-tower",
-                "version": "2.0" if self.frostbite_model is not None else "1.0",
+                "model": "frostbite-nextgen" if (self.frostbite_np is not None or self.frostbite_model is not None) else "two-tower",
+                "version": "2.0" if (self.frostbite_np is not None or self.frostbite_model is not None) else "1.0",
                 "user_status": status,
                 "aff_sum": round(aff_sum, 4),
                 "total_recs": len(ranked),
@@ -675,8 +713,8 @@ class RecsysEngine:
     def stats(self):
         return {
             "status": "ok",
-            "model": "frostbite-nextgen" if self.frostbite_model is not None else "two-tower-recsys",
-            "version": "2.0" if self.frostbite_model is not None else "1.0",
+            "model": "frostbite-nextgen" if (self.frostbite_np is not None or self.frostbite_model is not None) else "two-tower-recsys",
+            "version": "2.0" if (self.frostbite_np is not None or self.frostbite_model is not None) else "1.0",
             "posts_indexed": NI,
             "embedding_dim": 128,
             "device": "cpu",
