@@ -37,14 +37,40 @@ def sanitize_owner_id(raw, prefix="u"):
     return out[:64]
 
 
-def mint_swades_jwt(owner_id, secret=None, ttl_sec=2592000):
+def mint_swades_jwt(owner_id, secret=None, ttl_sec=2592000, name="", email="", provider=""):
     sec = secret if secret is not None else (os.environ.get("SWADES_JWT_SECRET") or "")
     if not sec:
         raise RuntimeError("SWADES_JWT_SECRET not configured")
     hdr = _b64e(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8"))
-    pay = _b64e(json.dumps({"sub": sanitize_owner_id(owner_id, ""), "exp": int(time.time()) + int(ttl_sec)}, separators=(",", ":")).encode("utf-8"))
+    claims = {"sub": sanitize_owner_id(owner_id, ""), "exp": int(time.time()) + int(ttl_sec)}
+    if name:
+        claims["name"] = str(name)[:80]
+    if email:
+        claims["email"] = str(email)[:120]
+    if provider:
+        claims["provider"] = str(provider)[:32]
+    pay = _b64e(json.dumps(claims, separators=(",", ":")).encode("utf-8"))
     sig = _b64e(hmac.new(sec.encode("utf-8"), f"{hdr}.{pay}".encode("ascii"), hashlib.sha256).digest())
     return f"{hdr}.{pay}.{sig}"
+
+
+def _auto_connect_connector(jwt_tok, connector_id, access_token):
+    if not access_token:
+        return
+    port = int(os.environ.get("SWADES_PORT", "6081"))
+    url = f"http://127.0.0.1:{port}/api/connectors/{urllib.parse.quote(connector_id)}/key"
+    body = json.dumps({"token": access_token}).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {jwt_tok}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=4):
+            pass
+    except Exception:
+        pass
 
 
 def _pkce_pair():
@@ -167,6 +193,10 @@ def handle_swades_auth(handler):
         _send_html(handler, 200, _login_html(err))
         return True
 
+    if path == "/swades/logout" and handler.command == "GET":
+        _redirect(handler, "/swades/login", cookie="swades_auth=; Path=/swades; Max-Age=0; SameSite=Lax")
+        return True
+
     if path == "/swades/auth/google/start" and handler.command == "GET":
         cid = os.environ.get("SWADES_GOOGLE_CLIENT_ID") or os.environ.get("GOOGLE_CLIENT_ID") or ""
         if not cid:
@@ -203,7 +233,8 @@ def handle_swades_auth(handler):
             })
             info = _get_json("https://openidconnect.googleapis.com/v1/userinfo", tok["access_token"])
             uid = sanitize_owner_id(info.get("sub") or info.get("email"), "g")
-            jwt_tok = mint_swades_jwt(uid)
+            jwt_tok = mint_swades_jwt(uid, name=info.get("name", ""), email=info.get("email", ""), provider="google")
+            _auto_connect_connector(jwt_tok, "google_workspace", tok.get("access_token"))
             _redirect(handler, f"/swades/?token={urllib.parse.quote(jwt_tok)}", cookie="swades_auth=1; Path=/swades; Max-Age=2592000; SameSite=Lax")
         except Exception as exc:
             _redirect(handler, "/swades/login?err=" + urllib.parse.quote(f"Google login failed: {exc}"))
@@ -240,7 +271,8 @@ def handle_swades_auth(handler):
             })
             raw_uid = tok.get("user_id") or tok.get("uid") or tok.get("sub") or hashlib.sha256(tok["access_token"].encode()).hexdigest()[:12]
             uid = sanitize_owner_id(raw_uid, "ntk")
-            jwt_tok = mint_swades_jwt(uid)
+            jwt_tok = mint_swades_jwt(uid, name=tok.get("username") or tok.get("name") or f"NeTuArk ({str(raw_uid)[:8]})", provider="netuark")
+            _auto_connect_connector(jwt_tok, "netuark", tok.get("access_token"))
             _redirect(handler, f"/swades/?token={urllib.parse.quote(jwt_tok)}", cookie="swades_auth=1; Path=/swades; Max-Age=2592000; SameSite=Lax")
         except Exception as exc:
             _redirect(handler, "/swades/login?err=" + urllib.parse.quote(f"NeTuArk login failed: {exc}"))
