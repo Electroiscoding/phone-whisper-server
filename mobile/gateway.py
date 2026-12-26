@@ -8058,12 +8058,27 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(out_bytes)
 
+    def _maybe_proxy_swades(self):
+        try:
+            from services.swades_proxy import proxy_swades_request
+            return proxy_swades_request(self)
+        except ImportError:
+            return False
+
+    def do_PATCH(self):
+        if not self._maybe_proxy_swades():
+            self.send_error(404, f"Unknown PATCH endpoint: {self.path}")
+
     def do_OPTIONS(self):
+        if self._maybe_proxy_swades():
+            return
         self.send_response(204)
         self._send_cors_headers()
         self.end_headers()
 
     def do_HEAD(self):
+        if self._maybe_proxy_swades():
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         if path == "/s" or path == "/s/":
@@ -8091,6 +8106,8 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_GET(self):
+        if self._maybe_proxy_swades():
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path.rstrip("/")
         if path in ["", "/"]:
@@ -8364,6 +8381,8 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             self.send_error(404, f"Unknown PUT endpoint: {self.path}")
 
     def do_DELETE(self):
+        if self._maybe_proxy_swades():
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path.rstrip("/")
         if parsed.path.startswith("/v1/storage/objects/"):
@@ -8393,6 +8412,8 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             self.send_error(404, f"Unknown DELETE endpoint: {path}")
 
     def do_POST(self):
+        if self._maybe_proxy_swades():
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path.rstrip("/")
 

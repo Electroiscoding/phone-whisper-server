@@ -57,7 +57,34 @@ pull_latest_code() {
     cp -f "$REPO/swades.py" "$HOME/swades.py" 2>/dev/null || true
     cp -f "$REPO/swades.js" "$HOME/swades.js" 2>/dev/null || true
     cp -f "$REPO/mobile/currents_news_bot.py" "$HOME/currents_news_bot.py" 2>/dev/null || true
+    mkdir -p "$HOME/services" 2>/dev/null || true
+    cp -rf "$REPO/services/"* "$HOME/services/" 2>/dev/null || true
   fi
+}
+
+[ -f "$HOME/.swades.env" ] && set -a && . "$HOME/.swades.env" && set +a
+SWADES_DIR="${SWADES_DIR:-$HOME/Swades}"
+[ -d "$SWADES_DIR" ] || SWADES_DIR="/home/soham/Swades"
+
+start_swades_daemon() {
+  [ -f "$SWADES_DIR/swades_daemon.py" ] || return 0
+  SWADES_BIND_HOST=127.0.0.1 \
+  SWADES_PORT="${SWADES_PORT:-6081}" \
+  SWADES_CLOUD_MODE="${SWADES_CLOUD_MODE:-1}" \
+  SWADES_ENGINE_HOME="${SWADES_ENGINE_HOME:-$HOME/.swades_engine}" \
+  SWADES_WORKSPACES_DIR="${SWADES_WORKSPACES_DIR:-$HOME/.swades_engine/workspaces}" \
+  SWADES_STATE_DIR="${SWADES_STATE_DIR:-$HOME/.swades_engine/state}" \
+  python3 -u "$SWADES_DIR/swades_daemon.py" >> "$HOME/swades_daemon.log" 2>&1 &
+  echo "$(date): [SWADES] Launched swades_daemon.py (PID $!)" >> $HOME/nuclear_supervisor.log
+}
+
+start_swades_notifier() {
+  [ -d "$HOME/services/swades_notifier" ] || return 0
+  cd "$HOME"
+  SWADES_DAEMON_URL="http://127.0.0.1:${SWADES_PORT:-6081}" \
+  SWADES_NOTIFIER_DB="${SWADES_NOTIFIER_DB:-$HOME/.swades_engine/notifier_outbox.db}" \
+  python3 -u -m services.swades_notifier.worker >> "$HOME/swades_notifier.log" 2>&1 &
+  echo "$(date): [SWADES-NOTIFIER] Launched notifier sidecar (PID $!)" >> $HOME/nuclear_supervisor.log
 }
 
 start_gateway() {
@@ -90,6 +117,14 @@ fi
 
 if ! pgrep -f "gateway.py" > /dev/null; then
   start_gateway
+fi
+
+if ! pgrep -f "swades_daemon.py" > /dev/null; then
+  start_swades_daemon
+fi
+
+if ! pgrep -f "services.swades_notifier.worker" > /dev/null; then
+  start_swades_notifier
 fi
 
 TUNNEL_START_TIME=$(date +%s)
@@ -165,6 +200,16 @@ while true; do
     sleep 1
     start_gateway
     sleep 3
+  fi
+
+  if [ -f "$SWADES_DIR/swades_daemon.py" ] && ! pgrep -f "swades_daemon.py" > /dev/null; then
+    echo "$(date): [RECOVERY] Re-spawning swades_daemon.py..." >> $HOME/nuclear_supervisor.log
+    start_swades_daemon
+  fi
+
+  if [ -d "$HOME/services/swades_notifier" ] && ! pgrep -f "services.swades_notifier.worker" > /dev/null; then
+    echo "$(date): [RECOVERY] Re-spawning swades_notifier..." >> $HOME/nuclear_supervisor.log
+    start_swades_notifier
   fi
 
   IS_TUNNEL_DEAD=0

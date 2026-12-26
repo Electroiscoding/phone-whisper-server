@@ -8191,6 +8191,12 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
     }
 
     def _maybe_proxy_nikolinus(self):
+        try:
+            from services.swades_proxy import proxy_swades_request
+            if proxy_swades_request(self):
+                return True
+        except ImportError:
+            pass
         import http.client
         parsed = urllib.parse.urlparse(self.path)
         target_port = None
@@ -8271,6 +8277,12 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             self.send_error(404, f"Unknown PATCH endpoint: {self.path}")
 
     def do_OPTIONS(self):
+        try:
+            from services.swades_proxy import proxy_swades_request
+            if proxy_swades_request(self):
+                return
+        except ImportError:
+            pass
         self.send_response(204)
         self._send_cors_headers()
         self.end_headers()
