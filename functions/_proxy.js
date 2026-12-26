@@ -390,7 +390,7 @@ export async function handleRequest(context) {
       const fetchOpts = {
         method: request.method,
         headers: proxyHeaders,
-        redirect: "follow",
+        redirect: url.pathname.startsWith("/swades") ? "manual" : "follow",
         signal: controller.signal
       };
       if (reqBody !== undefined) {
@@ -436,7 +436,7 @@ export async function handleRequest(context) {
       const altReq = new Request(altPhoneUrl, {
         method: request.method,
         headers: altHeaders,
-        redirect: "follow",
+        redirect: url.pathname.startsWith("/swades") ? "manual" : "follow",
         signal: altController.signal
       });
       const altRes = await fetch(altReq);
