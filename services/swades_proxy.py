@@ -118,13 +118,21 @@ def proxy_swades_request(handler, port=None, limiter=None):
         ct = (resp.getheader("Content-Type") or "").lower()
         is_sse = "text/event-stream" in ct
 
+        payload = None if (is_sse or handler.command == "HEAD") else resp.read()
         handler.send_response(resp.status)
         send_swades_cors(handler)
+        has_cl = False
         for k, v in resp.getheaders():
             kl = k.lower()
             if kl.startswith("access-control-") or kl in ("transfer-encoding", "connection", "keep-alive", "cross-origin-resource-policy"):
                 continue
+            if kl == "content-length":
+                if payload is not None:
+                    continue
+                has_cl = True
             handler.send_header(k, v)
+        if payload is not None:
+            handler.send_header("Content-Length", str(len(payload)))
         if is_sse:
             handler.send_header("Cache-Control", "no-cache, no-transform")
             handler.send_header("X-Accel-Buffering", "no")
@@ -143,11 +151,8 @@ def proxy_swades_request(handler, port=None, limiter=None):
                 handler.wfile.write(chunk)
                 handler.wfile.flush()
         else:
-            while True:
-                chunk = resp.read(65536)
-                if not chunk:
-                    break
-                handler.wfile.write(chunk)
+            if payload:
+                handler.wfile.write(payload)
             handler.wfile.flush()
         return True
     except Exception as exc:
