@@ -211,10 +211,17 @@ def handle_swades_auth(handler):
         verifier, challenge = _pkce_pair()
         redir = f"{_public_base(handler)}/swades/auth/google/callback"
         st = _save_state("google", verifier, redir)
+        scopes = (os.environ.get("SWADES_GOOGLE_SCOPES") or (
+            "openid email profile "
+            "https://www.googleapis.com/auth/calendar "
+            "https://www.googleapis.com/auth/gmail.modify "
+            "https://www.googleapis.com/auth/drive.readonly"
+        )).strip()
         auth_url = "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode({
             "client_id": cid, "redirect_uri": redir, "response_type": "code",
-            "scope": "openid email profile", "state": st,
+            "scope": scopes, "state": st,
             "code_challenge": challenge, "code_challenge_method": "S256",
+            "access_type": "offline", "include_granted_scopes": "true",
         })
         _redirect(handler, auth_url)
         return True
