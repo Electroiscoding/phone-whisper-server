@@ -146,13 +146,13 @@ input{{flex:1;min-height:38px;padding:0 12px;border-radius:999px;border:1px soli
 
 def _post_form(url, params):
     raw = urllib.parse.urlencode(params).encode("utf-8")
-    req = urllib.request.Request(url, data=raw, headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"}, method="POST")
+    req = urllib.request.Request(url, data=raw, headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json", "User-Agent": "Mozilla/5.0 (compatible; SwadesAuth/1.0)"}, method="POST")
     with urllib.request.urlopen(req, timeout=15) as r:
         return json.loads(r.read().decode("utf-8") or "{}")
 
 
 def _get_json(url, bearer):
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {bearer}", "Accept": "application/json"})
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {bearer}", "Accept": "application/json", "User-Agent": "Mozilla/5.0 (compatible; SwadesAuth/1.0)"})
     with urllib.request.urlopen(req, timeout=15) as r:
         return json.loads(r.read().decode("utf-8") or "{}")
 
