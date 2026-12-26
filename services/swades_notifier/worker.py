@@ -6,7 +6,7 @@ import urllib.request
 from services.swades_auth import mint_swades_jwt
 from services.swades_notifier.cloudevents import build_hitl_event, build_routine_event
 from services.swades_notifier.outbox import OutboxStore
-from services.swades_notifier.sinks import configured_channels, dispatch_event
+from services.swades_notifier.sinks import configured_channels, dispatch_event, load_owner_notify
 
 
 class SwadesNotifierWorker:
@@ -42,30 +42,34 @@ class SwadesNotifierWorker:
         return tokens
 
     def poll_once(self):
-        channels = configured_channels(self.env)
-        if channels:
-            for _owner, tok in self._owner_tokens():
-                try:
-                    wss = self._get("/v1/workspaces", bearer=tok).get("workspaces") or []
-                    for ws in wss:
-                        wid = ws.get("id")
-                        if not wid:
-                            continue
-                        runs = self._get(f"/v1/workspaces/{wid}/runs?limit=20", bearer=tok).get("runs") or []
-                        for run in runs:
-                            ev = build_routine_event(run, workspace_name=ws.get("name", ""), public_url=self.public_url)
-                            if ev and self.outbox.mark_seen(ev["id"]):
-                                self.outbox.enqueue(ev, channels)
-                except Exception:
-                    pass
-                try:
-                    approvals = self._get("/api/approvals", bearer=tok).get("approvals") or []
-                    for ap in approvals:
-                        ev = build_hitl_event(ap, public_url=self.public_url)
+        for owner, tok in self._owner_tokens():
+            on = load_owner_notify(owner, env=self.env)
+            channels = configured_channels(self.env, owner_notify=on)
+            if not channels:
+                continue
+            try:
+                wss = self._get("/v1/workspaces", bearer=tok).get("workspaces") or []
+                for ws in wss:
+                    wid = ws.get("id")
+                    if not wid:
+                        continue
+                    runs = self._get(f"/v1/workspaces/{wid}/runs?limit=20", bearer=tok).get("runs") or []
+                    for run in runs:
+                        ev = build_routine_event(run, workspace_name=ws.get("name", ""), public_url=self.public_url)
                         if ev and self.outbox.mark_seen(ev["id"]):
+                            ev["data"]["owner_id"] = owner
                             self.outbox.enqueue(ev, channels)
-                except Exception:
-                    pass
+            except Exception:
+                pass
+            try:
+                approvals = self._get("/api/approvals", bearer=tok).get("approvals") or []
+                for ap in approvals:
+                    ev = build_hitl_event(ap, public_url=self.public_url)
+                    if ev and self.outbox.mark_seen(ev["id"]):
+                        ev["data"]["owner_id"] = owner
+                        self.outbox.enqueue(ev, channels)
+            except Exception:
+                pass
 
         for item in self.outbox.claim_due():
             try:

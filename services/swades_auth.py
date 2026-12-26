@@ -54,6 +54,30 @@ def mint_swades_jwt(owner_id, secret=None, ttl_sec=2592000, name="", email="", p
     return f"{hdr}.{pay}.{sig}"
 
 
+def _save_owner_notify(uid, email="", access_token="", refresh_token="", expires_in=3600):
+    if not uid:
+        return
+    eng = os.environ.get("SWADES_ENGINE_HOME") or os.path.expanduser("~/.swades_engine")
+    p = os.path.join(eng, "owners", uid, "notify.json")
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    cur = {}
+    if os.path.isfile(p):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                cur = json.load(f) or {}
+        except Exception:
+            cur = {}
+    if email:
+        cur["email"] = email
+    if access_token:
+        cur["access_token"] = access_token
+        cur["expires_at"] = time.time() + int(expires_in or 3600)
+    if refresh_token:
+        cur["refresh_token"] = refresh_token
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(cur, f)
+
+
 def _auto_connect_connectors(jwt_tok, connector_ids, access_token):
     if not access_token or not connector_ids:
         return
@@ -221,7 +245,7 @@ def handle_swades_auth(handler):
             "client_id": cid, "redirect_uri": redir, "response_type": "code",
             "scope": scopes, "state": st,
             "code_challenge": challenge, "code_challenge_method": "S256",
-            "access_type": "offline", "include_granted_scopes": "true",
+            "access_type": "offline", "prompt": "consent", "include_granted_scopes": "true",
         })
         _redirect(handler, auth_url)
         return True
@@ -246,6 +270,13 @@ def handle_swades_auth(handler):
             })
             info = _get_json("https://openidconnect.googleapis.com/v1/userinfo", tok["access_token"])
             uid = sanitize_owner_id(info.get("sub") or info.get("email"), "g")
+            _save_owner_notify(
+                uid,
+                email=info.get("email", ""),
+                access_token=tok.get("access_token", ""),
+                refresh_token=tok.get("refresh_token", ""),
+                expires_in=tok.get("expires_in", 3600),
+            )
             jwt_tok = mint_swades_jwt(uid, name=info.get("name", ""), email=info.get("email", ""), provider="google")
             g_ids = ["google_workspace"] + [f"google_{s}" for s in ("gmail", "drive", "calendar", "docs", "sheets", "slides", "tasks", "forms", "chat", "people", "meet")]
             _auto_connect_connectors(jwt_tok, g_ids, tok.get("access_token"))
