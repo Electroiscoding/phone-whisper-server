@@ -85,6 +85,7 @@ def proxy_swades_request(handler, port=None, limiter=None):
         if "token=" not in parsed.query and "swades_auth=1" not in cookie and os.environ.get("SWADES_JWT_SECRET"):
             handler.send_response(302)
             handler.send_header("Location", "/swades/login")
+            handler.send_header("Content-Length", "0")
             handler.send_header("Cache-Control", "no-store")
             handler.end_headers()
             return True

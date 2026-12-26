@@ -123,6 +123,7 @@ def _send_html(handler, status, body_html, extra_headers=None):
 def _redirect(handler, location, cookie=None):
     handler.send_response(302)
     handler.send_header("Location", location)
+    handler.send_header("Content-Length", "0")
     handler.send_header("Cache-Control", "no-store")
     if cookie:
         handler.send_header("Set-Cookie", cookie)
