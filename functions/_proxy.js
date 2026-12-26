@@ -898,10 +898,21 @@ export async function handleRequest(context) {
 
   const responseHeaders = new Headers(response.headers);
   Object.entries(CORS_HEADERS).forEach(([k, v]) => responseHeaders.set(k, v));
-  if ((url.pathname.includes("/stream") || url.pathname.endsWith("/events")) && !url.pathname.includes("/media/")) {
+  const isSseStream = (url.pathname.includes("/stream") || url.pathname.endsWith("/events")) && !url.pathname.includes("/media/");
+  if (isSseStream) {
     responseHeaders.set("Cache-Control", "no-cache, no-transform");
     responseHeaders.set("Content-Type", "text/event-stream; charset=utf-8");
+    responseHeaders.set("Content-Encoding", "identity");
     responseHeaders.set("X-Accel-Buffering", "no");
+    if (request.method !== "HEAD" && response.body) {
+      const { readable, writable } = new TransformStream();
+      response.body.pipeTo(writable).catch(() => {});
+      return new Response(readable, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: responseHeaders
+      });
+    }
   }
 
   return new Response(request.method === "HEAD" ? null : response.body, {
