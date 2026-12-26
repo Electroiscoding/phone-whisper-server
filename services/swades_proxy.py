@@ -145,6 +145,8 @@ def proxy_swades_request(handler, port=None, limiter=None):
             kl = k.lower()
             if kl.startswith("access-control-") or kl in ("transfer-encoding", "connection", "keep-alive", "cross-origin-resource-policy"):
                 continue
+            if is_sse and kl in ("content-length", "content-type", "content-encoding"):
+                continue
             if kl == "content-length":
                 if payload is not None:
                     continue
@@ -153,8 +155,11 @@ def proxy_swades_request(handler, port=None, limiter=None):
         if payload is not None:
             handler.send_header("Content-Length", str(len(payload)))
         if is_sse:
+            handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
             handler.send_header("Cache-Control", "no-cache, no-transform")
+            handler.send_header("Content-Encoding", "identity")
             handler.send_header("X-Accel-Buffering", "no")
+            handler.send_header("Transfer-Encoding", "chunked")
             handler.send_header("Connection", "close")
             handler.close_connection = True
         handler.end_headers()
@@ -163,12 +168,15 @@ def proxy_swades_request(handler, port=None, limiter=None):
             return True
 
         if is_sse:
+            reader = resp.fp if getattr(resp, "fp", None) is not None else resp
             while True:
-                chunk = resp.read1(4096) if hasattr(resp, "read1") else resp.read(1)
-                if not chunk:
+                line = reader.readline()
+                if not line:
                     break
-                handler.wfile.write(chunk)
+                handler.wfile.write(f"{len(line):x}\r\n".encode("ascii") + line + b"\r\n")
                 handler.wfile.flush()
+            handler.wfile.write(b"0\r\n\r\n")
+            handler.wfile.flush()
         else:
             if payload:
                 handler.wfile.write(payload)
