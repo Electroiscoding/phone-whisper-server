@@ -54,23 +54,28 @@ def mint_swades_jwt(owner_id, secret=None, ttl_sec=2592000, name="", email="", p
     return f"{hdr}.{pay}.{sig}"
 
 
-def _auto_connect_connector(jwt_tok, connector_id, access_token):
-    if not access_token:
+def _auto_connect_connectors(jwt_tok, connector_ids, access_token):
+    if not access_token or not connector_ids:
         return
     port = int(os.environ.get("SWADES_PORT", "6081"))
-    url = f"http://127.0.0.1:{port}/api/connectors/{urllib.parse.quote(connector_id)}/key"
-    body = json.dumps({"token": access_token}).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=body,
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {jwt_tok}"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=4):
-            pass
-    except Exception:
-        pass
+
+    def _run():
+        body = json.dumps({"token": access_token}).encode("utf-8")
+        for cid in connector_ids:
+            url = f"http://127.0.0.1:{port}/api/connectors/{urllib.parse.quote(cid)}/key"
+            req = urllib.request.Request(
+                url,
+                data=body,
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {jwt_tok}"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=4):
+                    pass
+            except Exception:
+                pass
+
+    threading.Thread(target=_run, daemon=True).start()
 
 
 def _pkce_pair():
@@ -235,7 +240,8 @@ def handle_swades_auth(handler):
             info = _get_json("https://openidconnect.googleapis.com/v1/userinfo", tok["access_token"])
             uid = sanitize_owner_id(info.get("sub") or info.get("email"), "g")
             jwt_tok = mint_swades_jwt(uid, name=info.get("name", ""), email=info.get("email", ""), provider="google")
-            _auto_connect_connector(jwt_tok, "google_workspace", tok.get("access_token"))
+            g_ids = ["google_workspace"] + [f"google_{s}" for s in ("gmail", "drive", "calendar", "docs", "sheets", "slides", "tasks", "forms", "chat", "people", "meet")]
+            _auto_connect_connectors(jwt_tok, g_ids, tok.get("access_token"))
             _redirect(handler, f"/swades/?token={urllib.parse.quote(jwt_tok)}", cookie="swades_auth=1; Path=/swades; Max-Age=2592000; SameSite=Lax")
         except Exception as exc:
             _redirect(handler, "/swades/login?err=" + urllib.parse.quote(f"Google login failed: {exc}"))
@@ -273,7 +279,7 @@ def handle_swades_auth(handler):
             raw_uid = tok.get("user_id") or tok.get("uid") or tok.get("sub") or hashlib.sha256(tok["access_token"].encode()).hexdigest()[:12]
             uid = sanitize_owner_id(raw_uid, "ntk")
             jwt_tok = mint_swades_jwt(uid, name=tok.get("username") or tok.get("name") or f"NeTuArk ({str(raw_uid)[:8]})", provider="netuark")
-            _auto_connect_connector(jwt_tok, "netuark", tok.get("access_token"))
+            _auto_connect_connectors(jwt_tok, ["netuark"], tok.get("access_token"))
             _redirect(handler, f"/swades/?token={urllib.parse.quote(jwt_tok)}", cookie="swades_auth=1; Path=/swades; Max-Age=2592000; SameSite=Lax")
         except Exception as exc:
             _redirect(handler, "/swades/login?err=" + urllib.parse.quote(f"NeTuArk login failed: {exc}"))
