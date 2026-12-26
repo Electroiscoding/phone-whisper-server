@@ -15,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from services.swades_auth import mint_swades_jwt
 from services.swades_notifier.cloudevents import build_hitl_event, build_routine_event
 from services.swades_notifier.outbox import OutboxStore
 from services.swades_notifier.sinks import dispatch_event
@@ -206,6 +207,47 @@ class TestSwadesNotifierAndProxy(unittest.TestCase):
             px_srv.server_close()
             sw_srv.shutdown()
             sw_srv.server_close()
+
+    def test_05_swades_login_page_and_jwt_minting(self):
+        class _AuthH(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+            def do_GET(self):
+                proxy_swades_request(self, port=9)
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), _AuthH)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        old_sec = os.environ.get("SWADES_JWT_SECRET")
+        os.environ["SWADES_JWT_SECRET"] = "test-jwt-secret-123"
+        try:
+            class _NoRedir(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, req, fp, code, msg, headers, newurl):
+                    return None
+            op = urllib.request.build_opener(_NoRedir)
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                op.open(f"http://127.0.0.1:{srv.server_address[1]}/swades")
+            self.assertEqual(ctx.exception.code, 302)
+            self.assertEqual(ctx.exception.headers.get("Location"), "/swades/login")
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/swades/login") as r:
+                body = r.read().decode("utf-8")
+                self.assertEqual(r.status, 200)
+                self.assertIn("Continue with Google", body)
+                self.assertIn("Continue with NeTuArk", body)
+                self.assertIn("/client/netuark-logo.jpg", body)
+                self.assertIn("/client/mascot.jpg", body)
+
+            tok = mint_swades_jwt("g_alice_42")
+            sys.path.insert(0, "/home/soham/Swades")
+            from engine.auth import authenticate_headers
+            self.assertEqual(authenticate_headers({"Authorization": f"Bearer {tok}"}), "g_alice_42")
+        finally:
+            if old_sec is None:
+                os.environ.pop("SWADES_JWT_SECRET", None)
+            else:
+                os.environ["SWADES_JWT_SECRET"] = old_sec
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

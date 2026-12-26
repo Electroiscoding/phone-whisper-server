@@ -71,7 +71,24 @@ def send_swades_cors(handler):
 
 
 def proxy_swades_request(handler, port=None, limiter=None):
+    try:
+        from services.swades_auth import handle_swades_auth
+        if handle_swades_auth(handler):
+            return True
+    except ImportError:
+        pass
+
     parsed = urllib.parse.urlparse(handler.path)
+    qs = urllib.parse.parse_qs(parsed.query)
+    if parsed.path.rstrip("/") == "/swades" and handler.command == "GET":
+        cookie = handler.headers.get("Cookie") or ""
+        if "token=" not in parsed.query and "swades_auth=1" not in cookie and os.environ.get("SWADES_JWT_SECRET"):
+            handler.send_response(302)
+            handler.send_header("Location", "/swades/login")
+            handler.send_header("Cache-Control", "no-store")
+            handler.end_headers()
+            return True
+
     upstream_path = resolve_swades_upstream(parsed.path, parsed.query)
     if upstream_path is None:
         return False
@@ -121,6 +138,8 @@ def proxy_swades_request(handler, port=None, limiter=None):
         payload = None if (is_sse or handler.command == "HEAD") else resp.read()
         handler.send_response(resp.status)
         send_swades_cors(handler)
+        if parsed.path.rstrip("/") == "/swades" and "token=" in parsed.query:
+            handler.send_header("Set-Cookie", "swades_auth=1; Path=/swades; Max-Age=2592000; SameSite=Lax")
         has_cl = False
         for k, v in resp.getheaders():
             kl = k.lower()
