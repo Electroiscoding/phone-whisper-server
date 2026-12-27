@@ -10502,7 +10502,20 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         except Exception as e:
             self._send_json_response(400, {"error": str(e)})
 
+    def _drain_request_body(self):
+        """Drain unread request body bytes so HTTP/1.1 keep-alive sockets stay aligned."""
+        try:
+            remaining = int(self.headers.get("Content-Length", "0") or "0")
+        except ValueError:
+            remaining = 0
+        while remaining > 0:
+            chunk = self.rfile.read(min(self._MULTIPART_CHUNK_BUF, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+
     def handle_multipart_status(self, upload_id):
+        self._drain_request_body()
         base_dir = self._get_multipart_base_dir()
         session_dir = os.path.join(base_dir, ".multipart_uploads", upload_id)
         meta_path = os.path.join(session_dir, "meta.json")
@@ -10583,6 +10596,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             self._send_json_response(400, {"error": str(e)})
 
     def handle_multipart_complete(self, upload_id):
+        self._drain_request_body()
         if not self._check_multipart_write_permission():
             return
         base_dir = self._get_multipart_base_dir()
