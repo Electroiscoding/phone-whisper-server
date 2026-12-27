@@ -4162,37 +4162,82 @@ class SwadeObjectStore:
         return None, None
 
     def delete_object(self, tenant_id: str, raw_key: str):
-        """Microsecond RAM Index Purge + Background File Unlink"""
+        """Microsecond RAM Index Purge + Immediate Disk Unlink (supports NetuarkMedia & multipart files)"""
         if not raw_key:
             return False
+        raw_key = urllib.parse.unquote(str(raw_key))
         try:
             clean_key = self._sanitize_key(raw_key)
         except Exception:
             clean_key = raw_key.replace("\\", "/").strip("/ ")
-        t_dict = self._meta_index.get(tenant_id)
-        if t_dict is None:
-            return False
 
-        meta = t_dict.pop(clean_key, None) or t_dict.pop(raw_key, None) or t_dict.pop(raw_key.strip("/ "), None)
-        if meta is None:
-            return False
+        candidates = [clean_key, raw_key, raw_key.strip("/ ")]
+        if clean_key.startswith("media/"):
+            candidates.append(clean_key[len("media/"):])
 
-        actual_key = meta.get("key", clean_key)
-        sz = meta.get("size", 0)
-        self._tenant_used_bytes[tenant_id] = max(0, self._tenant_used_bytes[tenant_id] - sz)
-        self._tenant_object_count[tenant_id] = max(0, self._tenant_object_count[tenant_id] - 1)
+        with self.lock:
+            for tid in (tenant_id, "public_guest"):
+                t_dict = self._meta_index.get(tid)
+                if not t_dict:
+                    continue
+                meta = None
+                for cand in candidates:
+                    meta = t_dict.pop(cand, None)
+                    if meta is not None:
+                        break
+                if meta is not None:
+                    actual_key = meta.get("key", clean_key)
+                    sz = meta.get("size", 0)
+                    self._tenant_used_bytes[tid] = max(0, self._tenant_used_bytes[tid] - sz)
+                    self._tenant_object_count[tid] = max(0, self._tenant_object_count[tid] - 1)
+                    cache_key = f"{tid}:{actual_key}"
+                    if cache_key in self._hot_blob_cache:
+                        self._current_hot_bytes = max(0, self._current_hot_bytes - len(self._hot_blob_cache.pop(cache_key)))
+                    for ck in (actual_key, clean_key, os.path.basename(clean_key)):
+                        self._universal_objects.pop(ck, None)
+                    disk_path = meta.get("_disk_path")
+                    if disk_path and os.path.isfile(disk_path):
+                        try:
+                            os.remove(disk_path)
+                        except OSError:
+                            self._disk_queue.put(("unlink", disk_path, None))
+                    GLOBAL_REDIS.delete(f"storage:meta:{tid}:{clean_key}", f"storage:meta:{tid}:{actual_key}")
+                    GLOBAL_REDIS.incr(f"storage:ver:{tid}")
+                    GLOBAL_REDIS.delete(f"storage:usage:{tid}")
+                    return True
 
-        cache_key = f"{tenant_id}:{actual_key}"
-        if cache_key in self._hot_blob_cache:
-            self._current_hot_bytes = max(0, self._current_hot_bytes - len(self._hot_blob_cache.pop(cache_key)))
-
-        disk_path = meta.get("_disk_path")
-        if disk_path:
-            self._disk_queue.put(("unlink", disk_path, None))
-        GLOBAL_REDIS.delete(f"storage:meta:{tenant_id}:{clean_key}", f"storage:meta:{tenant_id}:{actual_key}")
-        GLOBAL_REDIS.incr(f"storage:ver:{tenant_id}")
-        GLOBAL_REDIS.delete(f"storage:usage:{tenant_id}")
-        return True
+            search_roots = [
+                self.root_dir,
+                os.path.join(self.home, ".swades_storage", "tenants"),
+                os.path.join(self.home, ".swades_storage", "projects"),
+                "/data/data/com.termux/files/home/.swades_storage/tenants",
+                "/data/data/com.termux/files/home/.swades_storage/projects",
+                "/sdcard/SwadesCloud/tenants",
+                "/sdcard/SwadesCloud",
+                "/sdcard/Download/NetuarkMedia",
+                "/sdcard/Download/NetuarkMedia/chat",
+                "/sdcard/Download/NetuarkMedia/feed",
+                "/sdcard/Download/NetuarkMedia/videos",
+                "/sdcard/Download/NetuarkMedia/docs",
+            ]
+            for cand in candidates:
+                clean_cand = cand.strip("/")
+                if not clean_cand:
+                    continue
+                for r_dir in search_roots:
+                    if not r_dir or not os.path.exists(r_dir):
+                        continue
+                    for sub in [f"{tenant_id}/objects/{clean_cand}", f"{tenant_id}/{clean_cand}", clean_cand, f"media/{os.path.basename(clean_cand)}"]:
+                        check_path = os.path.join(r_dir, sub)
+                        if os.path.isfile(check_path):
+                            try:
+                                os.remove(check_path)
+                                for ck in (clean_cand, os.path.basename(clean_cand)):
+                                    self._universal_objects.pop(ck, None)
+                                return True
+                            except OSError:
+                                pass
+        return False
 
     def list_objects(self, tenant_id: str, prefix=None, limit=100):
         t_ver = GLOBAL_REDIS.get(f"storage:ver:{tenant_id}") or "0"
@@ -10579,9 +10624,22 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                                     break
                                 out_f.write(buf)
                     out_f.flush()
+                    os.fsync(out_f.fileno())
                 os.replace(dest_tmp, dest_path)
                 dest_tmp = None
                 size_bytes = os.path.getsize(dest_path)
+                rel_key = f"{folder}/{filename}"
+                ct, _ = mimetypes.guess_type(dest_path)
+                obj_meta = {
+                    "key": rel_key,
+                    "size": size_bytes,
+                    "content_type": ct or "application/octet-stream",
+                    "uploaded_at_ts": time.time(),
+                    "_disk_path": dest_path,
+                }
+                with _object_store.lock:
+                    _object_store._meta_index["public_guest"][rel_key] = obj_meta
+                    _object_store._universal_objects[rel_key] = ("public_guest", dest_path, obj_meta)
                 shutil.rmtree(session_dir, ignore_errors=True)
                 with self._MULTIPART_LOCK_GUARD:
                     self._MULTIPART_SESSION_LOCKS.pop(upload_id, None)
