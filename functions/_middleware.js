@@ -49,7 +49,7 @@ export async function onRequest(context) {
   }
 
   const apiPrefixes = [
-    "/v1/", "/auth/", "/s/", "/screen/",
+    "/v1/", "/auth/", "/s/", "/screen/", "/uploads/",
     "/authentication/", "/database/", "/functions/", "/storage/", "/doc/", "/rules/", "/call/",
     "/api/swades/", "/api/"
   ];

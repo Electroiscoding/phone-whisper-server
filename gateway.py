@@ -8414,6 +8414,8 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             self.handle_gridlock_get(path)
         elif path == "/v1/storage/objects":
             self.handle_storage_list_objects()
+        elif parsed.path.startswith("/v1/storage/uploads/") or parsed.path.startswith("/uploads/"):
+            self._dispatch_multipart_get(parsed.path)
         elif parsed.path.startswith("/v1/storage/objects/"):
             raw_key = parsed.path[len("/v1/storage/objects/"):]
             self.handle_storage_get_object(raw_key)
@@ -8586,7 +8588,9 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         if self._maybe_proxy_nikolinus():
             return
         parsed = urllib.parse.urlparse(self.path)
-        if parsed.path.startswith("/v1/storage/objects/"):
+        if parsed.path.startswith("/v1/storage/uploads/") or parsed.path.startswith("/uploads/"):
+            self._dispatch_multipart_write(parsed.path, method="PUT")
+        elif parsed.path.startswith("/v1/storage/objects/"):
             raw_key = parsed.path[len("/v1/storage/objects/"):]
             self.handle_storage_put_object(raw_key)
         elif parsed.path.startswith("/media/"):
@@ -8687,6 +8691,8 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             self.handle_storage_login()
         elif path in ["/v1/storage/auth/keys", "/v1/storage/keys", "/v1/storage/keys/create"]:
             self.handle_storage_create_key()
+        elif path.startswith("/v1/storage/uploads/") or path.startswith("/uploads/"):
+            self._dispatch_multipart_write(path, method="POST")
         elif path in ["/v1/dashboard/flags", "/v1/admin/flags"]:
             self.handle_dashboard_flags_post()
         elif path in ["/v1/dashboard/flags/create", "/v1/admin/flags/create"]:
@@ -10313,6 +10319,286 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(err)))
             self.end_headers()
             self.wfile.write(err)
+
+    _MULTIPART_LOCK_GUARD = threading.Lock()
+    _MULTIPART_SESSION_LOCKS = {}
+    _MULTIPART_CHUNK_BUF = 65536
+    _MULTIPART_DEFAULT_CHUNK_SIZE = 8388608
+
+    def _send_json_response(self, status_code, payload):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status_code)
+        self._send_cors_headers()
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    @classmethod
+    def _get_multipart_lock(cls, upload_id):
+        with cls._MULTIPART_LOCK_GUARD:
+            lock = cls._MULTIPART_SESSION_LOCKS.get(upload_id)
+            if lock is None:
+                lock = threading.Lock()
+                cls._MULTIPART_SESSION_LOCKS[upload_id] = lock
+            return lock
+
+    @staticmethod
+    def _get_multipart_base_dir():
+        if os.path.isdir("/sdcard/Download/NetuarkMedia") or os.access("/sdcard/Download", os.W_OK):
+            base = "/sdcard/Download/NetuarkMedia"
+        else:
+            base = os.path.join(_object_store.root_dir, "public_guest", "objects")
+        os.makedirs(base, exist_ok=True)
+        return base
+
+    @staticmethod
+    def _sanitize_multipart_segment(raw_val, allow_slash=False):
+        val = urllib.parse.unquote(str(raw_val or "")).replace("\\", "/").strip("/")
+        parts = [p for p in val.split("/") if p and p not in (".", "..")]
+        if not parts:
+            return ""
+        return "/".join(parts) if allow_slash else parts[-1]
+
+    @staticmethod
+    def _parse_multipart_route(raw_path):
+        for prefix in ("/v1/storage/uploads/", "/uploads/"):
+            if raw_path.startswith(prefix):
+                sub = raw_path[len(prefix):].strip("/")
+                segs = [s for s in sub.split("/") if s]
+                if segs == ["init"]:
+                    return ("init", None, None)
+                if len(segs) == 2 and segs[1] == "status":
+                    return ("status", segs[0], None)
+                if len(segs) == 2 and segs[1] == "complete":
+                    return ("complete", segs[0], None)
+                if len(segs) == 3 and segs[1] == "parts":
+                    return ("part", segs[0], segs[2])
+                return (None, None, None)
+        return (None, None, None)
+
+    @staticmethod
+    def _valid_upload_id(upload_id):
+        return bool(upload_id and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", upload_id))
+
+    def _check_multipart_write_permission(self):
+        if self.headers.get("x-api-key") or self.headers.get("authorization"):
+            tenant = self._authenticate_storage_request()
+            if tenant and tenant.get("restrictions") == "read_only":
+                self._send_json_response(403, {"error": "Forbidden: read_only API key cannot perform upload operations"})
+                return False
+        return True
+
+    def _dispatch_multipart_get(self, raw_path):
+        action, upload_id, _ = self._parse_multipart_route(raw_path)
+        if action == "status" and self._valid_upload_id(upload_id):
+            self.handle_multipart_status(upload_id)
+        else:
+            self._send_json_response(404, {"error": f"Unknown multipart GET endpoint: {raw_path}"})
+
+    def _dispatch_multipart_write(self, raw_path, method="POST"):
+        action, upload_id, part_idx = self._parse_multipart_route(raw_path)
+        if action == "init" and method == "POST":
+            self.handle_multipart_init()
+        elif action == "part" and self._valid_upload_id(upload_id):
+            self.handle_multipart_part(upload_id, part_idx)
+        elif action == "complete" and method == "POST" and self._valid_upload_id(upload_id):
+            self.handle_multipart_complete(upload_id)
+        else:
+            self._send_json_response(404, {"error": f"Unknown multipart {method} endpoint: {raw_path}"})
+
+    def handle_multipart_init(self):
+        if not self._check_multipart_write_permission():
+            return
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+            raw_body = self.rfile.read(content_length) if content_length > 0 else b"{}"
+            payload = json.loads(raw_body.decode("utf-8"))
+            folder = self._sanitize_multipart_segment(payload.get("folder") or "media", allow_slash=True) or "media"
+            filename = self._sanitize_multipart_segment(payload.get("filename"), allow_slash=False)
+            if not filename:
+                self._send_json_response(400, {"error": "filename is required"})
+                return
+            total_size = int(payload.get("total_size", 0))
+            chunk_size = int(payload.get("chunk_size") or self._MULTIPART_DEFAULT_CHUNK_SIZE)
+            if chunk_size <= 0:
+                chunk_size = self._MULTIPART_DEFAULT_CHUNK_SIZE
+            total_parts = int(payload.get("total_parts") or max(1, (total_size + chunk_size - 1) // chunk_size))
+            if total_size < 0 or total_parts <= 0:
+                self._send_json_response(400, {"error": "Invalid total_size or total_parts"})
+                return
+
+            upload_id = uuid.uuid4().hex
+            base_dir = self._get_multipart_base_dir()
+            session_dir = os.path.join(base_dir, ".multipart_uploads", upload_id)
+            os.makedirs(session_dir, exist_ok=True)
+            meta = {
+                "upload_id": upload_id,
+                "folder": folder,
+                "filename": filename,
+                "total_size": total_size,
+                "total_parts": total_parts,
+                "chunk_size": chunk_size,
+                "created_at": time.time(),
+            }
+            meta_path = os.path.join(session_dir, "meta.json")
+            meta_tmp = f"{meta_path}.tmp.{threading.get_ident()}"
+            with open(meta_tmp, "wb") as f:
+                f.write(json.dumps(meta).encode("utf-8"))
+                f.flush()
+            os.replace(meta_tmp, meta_path)
+            self._send_json_response(200, {
+                "success": True,
+                "upload_id": upload_id,
+                "chunk_size": chunk_size,
+                "total_parts": total_parts,
+            })
+        except Exception as e:
+            self._send_json_response(400, {"error": str(e)})
+
+    def handle_multipart_status(self, upload_id):
+        base_dir = self._get_multipart_base_dir()
+        session_dir = os.path.join(base_dir, ".multipart_uploads", upload_id)
+        meta_path = os.path.join(session_dir, "meta.json")
+        with self._get_multipart_lock(upload_id):
+            if not os.path.isfile(meta_path):
+                self._send_json_response(404, {"error": "Upload session not found"})
+                return
+            with open(meta_path, "rb") as f:
+                meta = json.loads(f.read().decode("utf-8"))
+            uploaded_parts = []
+            received_bytes = 0
+            for entry in os.listdir(session_dir):
+                if entry.endswith(".part"):
+                    stem = entry[:-5]
+                    if stem.isdigit():
+                        uploaded_parts.append(int(stem))
+                        received_bytes += os.path.getsize(os.path.join(session_dir, entry))
+            uploaded_parts.sort()
+            self._send_json_response(200, {
+                "uploaded_parts": uploaded_parts,
+                "total_parts": meta["total_parts"],
+                "received_bytes": received_bytes,
+            })
+
+    def handle_multipart_part(self, upload_id, part_idx_str):
+        if not self._check_multipart_write_permission():
+            return
+        if not str(part_idx_str).isdigit():
+            self._send_json_response(400, {"error": "Invalid part_index"})
+            return
+        part_idx = int(part_idx_str)
+        base_dir = self._get_multipart_base_dir()
+        session_dir = os.path.join(base_dir, ".multipart_uploads", upload_id)
+        meta_path = os.path.join(session_dir, "meta.json")
+        if not os.path.isfile(meta_path):
+            self._send_json_response(404, {"error": "Upload session not found"})
+            return
+        with open(meta_path, "rb") as f:
+            meta = json.loads(f.read().decode("utf-8"))
+        if part_idx < 0 or part_idx >= int(meta["total_parts"]):
+            self._send_json_response(400, {"error": f"part_index {part_idx} out of range"})
+            return
+
+        remaining = int(self.headers.get("Content-Length", 0))
+        if remaining < 0:
+            self._send_json_response(400, {"error": "Invalid Content-Length"})
+            return
+
+        part_path = os.path.join(session_dir, f"{part_idx}.part")
+        tmp_path = f"{part_path}.tmp.{threading.get_ident()}"
+        written = 0
+        try:
+            with open(tmp_path, "wb") as out_f:
+                while remaining > 0:
+                    chunk = self.rfile.read(min(self._MULTIPART_CHUNK_BUF, remaining))
+                    if not chunk:
+                        raise IOError("Unexpected EOF while streaming upload part")
+                    out_f.write(chunk)
+                    written += len(chunk)
+                    remaining -= len(chunk)
+                out_f.flush()
+            with self._get_multipart_lock(upload_id):
+                if not os.path.isdir(session_dir):
+                    raise FileNotFoundError("Upload session closed")
+                os.replace(tmp_path, part_path)
+            self._send_json_response(200, {
+                "success": True,
+                "upload_id": upload_id,
+                "part_index": part_idx,
+                "bytes": written,
+            })
+        except Exception as e:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            self._send_json_response(400, {"error": str(e)})
+
+    def handle_multipart_complete(self, upload_id):
+        if not self._check_multipart_write_permission():
+            return
+        base_dir = self._get_multipart_base_dir()
+        session_dir = os.path.join(base_dir, ".multipart_uploads", upload_id)
+        meta_path = os.path.join(session_dir, "meta.json")
+        dest_tmp = None
+        with self._get_multipart_lock(upload_id):
+            try:
+                if not os.path.isfile(meta_path):
+                    self._send_json_response(404, {"error": "Upload session not found"})
+                    return
+                with open(meta_path, "rb") as f:
+                    meta = json.loads(f.read().decode("utf-8"))
+                total_parts = int(meta["total_parts"])
+                missing = [i for i in range(total_parts) if not os.path.isfile(os.path.join(session_dir, f"{i}.part"))]
+                if missing:
+                    self._send_json_response(400, {"error": "Missing parts", "missing_parts": missing})
+                    return
+
+                folder = meta["folder"]
+                filename = meta["filename"]
+                dest_dir = os.path.join(base_dir, folder)
+                real_base = os.path.realpath(base_dir)
+                real_dest_dir = os.path.realpath(dest_dir)
+                if not (real_dest_dir == real_base or real_dest_dir.startswith(real_base + os.sep)):
+                    self._send_json_response(400, {"error": "Invalid target folder"})
+                    return
+                os.makedirs(dest_dir, exist_ok=True)
+                dest_path = os.path.join(dest_dir, filename)
+                dest_tmp = f"{dest_path}.tmp.{threading.get_ident()}"
+
+                with open(dest_tmp, "wb") as out_f:
+                    for i in range(total_parts):
+                        p_path = os.path.join(session_dir, f"{i}.part")
+                        with open(p_path, "rb") as in_f:
+                            while True:
+                                buf = in_f.read(self._MULTIPART_CHUNK_BUF)
+                                if not buf:
+                                    break
+                                out_f.write(buf)
+                    out_f.flush()
+                os.replace(dest_tmp, dest_path)
+                dest_tmp = None
+                size_bytes = os.path.getsize(dest_path)
+                shutil.rmtree(session_dir, ignore_errors=True)
+                with self._MULTIPART_LOCK_GUARD:
+                    self._MULTIPART_SESSION_LOCKS.pop(upload_id, None)
+
+                self._send_json_response(200, {
+                    "success": True,
+                    "url": f"/v1/storage/objects/{folder}/{filename}",
+                    "fileUrl": f"/media/{folder}/{filename}",
+                    "size_bytes": size_bytes,
+                })
+            except Exception as e:
+                if dest_tmp and os.path.exists(dest_tmp):
+                    try:
+                        os.remove(dest_tmp)
+                    except OSError:
+                        pass
+                self._send_json_response(500, {"error": str(e)})
 
     def handle_sync_list(self):
         """Returns JSON catalog of all local files across NetuarkMedia and ObjectStore for cluster peer synchronizers"""
