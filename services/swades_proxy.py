@@ -102,7 +102,8 @@ def proxy_swades_request(handler, port=None, limiter=None):
 
     ip = (handler.headers.get("X-Forwarded-For") or "").split(",")[0].strip() or handler.client_address[0]
     rl = limiter or _LIMITER
-    if not rl.allow(ip):
+    has_auth = bool((handler.headers.get("Authorization") or "").startswith("Bearer "))
+    if (limiter is not None or not (has_auth and handler.command == "GET")) and not rl.allow(ip):
         body = json.dumps({"error": "rate_limit_exceeded"}).encode("utf-8")
         handler.send_response(429)
         send_swades_cors(handler)
