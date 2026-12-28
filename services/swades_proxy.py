@@ -176,6 +176,9 @@ def proxy_swades_request(handler, port=None, limiter=None):
             return True
 
         if is_sse:
+            init_chunk = b": connected\n\n"
+            handler.wfile.write(f"{len(init_chunk):x}\r\n".encode("ascii") + init_chunk + b"\r\n")
+            handler.wfile.flush()
             reader = resp.fp if getattr(resp, "fp", None) is not None else resp
             while True:
                 line = reader.readline()
