@@ -33,7 +33,7 @@ GATEWAY_BASE = os.environ.get("NTA_GATEWAY_BASE", "http://127.0.0.1:8080")
 FFMPEG_BIN = os.environ.get("FFMPEG_PATH", "ffmpeg")
 FFPROBE_BIN = os.environ.get("FFPROBE_PATH", "ffprobe")
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
-GROQ_MODEL = os.environ.get("NTA_VIDEO_PLANNER_MODEL", "llama-3.3-70b-versatile")
+GROQ_MODEL = os.environ.get("NTA_VIDEO_PLANNER_MODEL", "openai/gpt-oss-120b")
 TTS_CACHE_DIR = os.path.join(tempfile.gettempdir(), "nta_phone_tts_cache")
 OUT_DIR = os.path.join(tempfile.gettempdir(), "nta_phone_vid_outputs")
 
@@ -218,7 +218,7 @@ def _plan_storyboard(prompt: str, context_messages: List[Dict[str, Any]], groq_a
         "Create 3 to 4 deeply informative, specific scenes teaching the exact topic. Never use generic filler like 'Core Overview' or 'Why It Matters'."
     )
     user_prompt = f"Topic: {prompt}\n{('Context:\n' + ctx_lines) if ctx_lines else ''}"
-    for model_name in (GROQ_MODEL, "llama-3.1-8b-instant"):
+    for model_name in (GROQ_MODEL, "qwen/qwen3.8-27b", "openai/gpt-oss-20b"):
         try:
             req = urllib.request.Request(
                 GROQ_CHAT_URL,
@@ -228,9 +228,8 @@ def _plan_storyboard(prompt: str, context_messages: List[Dict[str, Any]], groq_a
                         {"role": "system", "content": sys_prompt},
                         {"role": "user", "content": user_prompt},
                     ],
-                    "response_format": {"type": "json_object"},
                     "temperature": 0.35,
-                    "max_tokens": 1400,
+                    "max_tokens": 1800,
                 }).encode("utf-8"),
                 headers={
                     "Authorization": f"Bearer {key}",
@@ -243,7 +242,11 @@ def _plan_storyboard(prompt: str, context_messages: List[Dict[str, Any]], groq_a
             with urllib.request.urlopen(req, timeout=25) as resp:
                 raw = json.loads(resp.read().decode("utf-8"))
             content = (raw.get("choices") or [{}])[0].get("message", {}).get("content", "").strip()
+            content = re.sub(r"<think>[\s\S]*?</think>", "", content, flags=re.IGNORECASE).strip()
             content = re.sub(r"^```json\s*|```$", "", content, flags=re.IGNORECASE).strip()
+            m_json = re.search(r"\{[\s\S]*\}", content)
+            if m_json:
+                content = m_json.group(0)
             parsed = json.loads(content)
             scenes = []
             for idx, sc in enumerate((parsed.get("scenes") or [])[:5]):
