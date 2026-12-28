@@ -127,6 +127,13 @@ if ! pgrep -f "services.swades_notifier.worker" > /dev/null; then
   start_swades_notifier
 fi
 
+if ! pgrep -f "video_explainer_service.py" > /dev/null; then
+  if [ -f "$HOME/services/video_explainer_service.py" ]; then
+    nohup python3 -u "$HOME/services/video_explainer_service.py" >> "$HOME/video_explainer.log" 2>&1 &
+    echo "$(date): [VIDEO] Launched video_explainer_service.py (PID $!)" >> $HOME/nuclear_supervisor.log
+  fi
+fi
+
 TUNNEL_START_TIME=$(date +%s)
 if ! pgrep -f "cloudflared tunnel" > /dev/null; then
   start_tunnel

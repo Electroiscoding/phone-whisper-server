@@ -90,7 +90,12 @@ def proxy_swades_request(handler, port=None, limiter=None):
             handler.end_headers()
             return True
 
-    upstream_path = resolve_swades_upstream(parsed.path, parsed.query)
+    is_video_explainer = parsed.path.startswith("/api/ai/explainer-video")
+    upstream_path = (
+        parsed.path + (f"?{parsed.query}" if parsed.query else "")
+        if is_video_explainer
+        else resolve_swades_upstream(parsed.path, parsed.query)
+    )
     if upstream_path is None:
         return False
 
@@ -128,7 +133,8 @@ def proxy_swades_request(handler, port=None, limiter=None):
     if handler.headers.get("Host"):
         fwd_headers["X-Forwarded-Host"] = handler.headers["Host"]
 
-    target_port = int(port if port is not None else os.environ.get("SWADES_PORT", "6081"))
+    default_port = os.environ.get("NTA_VIDEO_SERVICE_PORT", "8095") if is_video_explainer else os.environ.get("SWADES_PORT", "6081")
+    target_port = int(port if port is not None else default_port)
     is_sse_req = "/events" in parsed.path or "text/event-stream" in (handler.headers.get("Accept") or "").lower()
     conn = http.client.HTTPConnection("127.0.0.1", target_port, timeout=None if is_sse_req else 120)
     try:
