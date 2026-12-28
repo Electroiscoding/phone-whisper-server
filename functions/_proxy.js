@@ -367,7 +367,7 @@ export async function handleRequest(context) {
     url.pathname.includes("/rank") ||
     url.pathname.includes("/qwen")
   );
-  const timeoutMs = isStorageMutation ? 300000 : (isStorageReq ? 15000 : (url.pathname.includes("/stream") || url.pathname.includes("/notebook") || url.pathname.includes("/execute") ? 300000 : (isLongRunning ? 60000 : 15000)));
+  const timeoutMs = isStorageMutation ? 300000 : (isStorageReq ? 15000 : (url.pathname.includes("/stream") || url.pathname.endsWith("/events") || url.pathname.includes("/notebook") || url.pathname.includes("/execute") ? 300000 : (isLongRunning ? 60000 : 15000)));
 
   while (attempt < maxAttempts) {
     attempt++;

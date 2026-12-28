@@ -1,6 +1,7 @@
 import http.client
 import json
 import os
+import select
 import threading
 import time
 import urllib.parse
@@ -149,45 +150,46 @@ def proxy_swades_request(handler, port=None, limiter=None):
         if parsed.path.rstrip("/") == "/swades" and "token=" in parsed.query:
             handler.send_header("Set-Cookie", "swades_auth=1; Path=/swades; Max-Age=2592000; SameSite=Lax")
         has_cl = False
-        for k, v in resp.getheaders():
-            kl = k.lower()
-            if kl.startswith("access-control-") or kl in ("transfer-encoding", "connection", "keep-alive", "cross-origin-resource-policy"):
-                continue
-            if is_sse and kl in ("content-length", "content-type", "content-encoding"):
-                continue
-            if kl == "content-length":
-                if payload is not None:
-                    continue
-                has_cl = True
-            handler.send_header(k, v)
-        if payload is not None:
-            handler.send_header("Content-Length", str(len(payload)))
         if is_sse:
             handler.send_header("Content-Type", "text/event-stream; charset=utf-8")
             handler.send_header("Cache-Control", "no-cache, no-transform")
-            handler.send_header("Content-Encoding", "identity")
-            handler.send_header("X-Accel-Buffering", "no")
-            handler.send_header("Transfer-Encoding", "chunked")
             handler.send_header("Connection", "close")
+            handler.send_header("X-Accel-Buffering", "no")
             handler.close_connection = True
+        else:
+            for k, v in resp.getheaders():
+                kl = k.lower()
+                if kl.startswith("access-control-") or kl in ("transfer-encoding", "connection", "keep-alive", "cross-origin-resource-policy", "server", "date"):
+                    continue
+                if kl == "content-length" and payload is not None:
+                    continue
+                handler.send_header(k, v)
+            if payload is not None:
+                handler.send_header("Content-Length", str(len(payload)))
         handler.end_headers()
 
         if handler.command == "HEAD":
             return True
 
         if is_sse:
-            init_chunk = b": connected\n\n"
-            handler.wfile.write(f"{len(init_chunk):x}\r\n".encode("ascii") + init_chunk + b"\r\n")
+            handler.wfile.write(b": connected\n\n")
+            handler.wfile.flush()
+            handler.wfile.write(b": stream-open\n\n")
             handler.wfile.flush()
             reader = resp.fp if getattr(resp, "fp", None) is not None else resp
+            raw_sock = getattr(getattr(reader, "raw", None), "_sock", None)
             while True:
+                if raw_sock is not None and not (hasattr(reader, "peek") and reader.peek(1)):
+                    readable, _, _ = select.select([raw_sock], [], [], 2.0)
+                    if not readable:
+                        handler.wfile.write(b": ping\n\n")
+                        handler.wfile.flush()
+                        continue
                 line = reader.readline()
                 if not line:
                     break
-                handler.wfile.write(f"{len(line):x}\r\n".encode("ascii") + line + b"\r\n")
+                handler.wfile.write(line)
                 handler.wfile.flush()
-            handler.wfile.write(b"0\r\n\r\n")
-            handler.wfile.flush()
         else:
             if payload:
                 handler.wfile.write(payload)
