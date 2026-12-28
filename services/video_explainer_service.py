@@ -213,50 +213,63 @@ def _plan_storyboard(prompt: str, context_messages: List[Dict[str, Any]], groq_a
         for m in (context_messages or [])[-5:]
     )
     sys_prompt = (
-        "You are an explainer video director. Return ONLY valid JSON (no markdown fences).\n"
-        'Schema: {"title":"string","scenes":[{"id":"scene_01","title":"short title","bullets":["point 1","point 2","point 3"],"narration":"12 to 28 spoken words without markdown or emojis"}]}\n'
-        "Create 3 to 4 crisp scenes."
+        "You are an expert educational video director. Return ONLY valid JSON.\n"
+        'Schema: {"title":"concise topic title (3-7 words)","scenes":[{"id":"scene_01","title":"specific concept title","diagram_type":"flow|comparison|formula|timeline","nodes":["Step/Node 1","Step/Node 2","Step/Node 3"],"bullets":["concrete insight 1","concrete insight 2","concrete insight 3"],"formula":"optional key equation or rule","narration":"15 to 30 clear spoken words explaining the actual concept with real technical details, no markdown or emojis"}]}\n'
+        "Create 3 to 4 deeply informative, specific scenes teaching the exact topic. Never use generic filler like 'Core Overview' or 'Why It Matters'."
     )
     user_prompt = f"Topic: {prompt}\n{('Context:\n' + ctx_lines) if ctx_lines else ''}"
-    try:
-        req = urllib.request.Request(
-            GROQ_CHAT_URL,
-            data=json.dumps({
-                "model": GROQ_MODEL,
-                "messages": [
-                    {"role": "system", "content": sys_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                "temperature": 0.35,
-                "max_tokens": 1200,
-            }).encode("utf-8"),
-            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            raw = json.loads(resp.read().decode("utf-8"))
-        content = (raw.get("choices") or [{}])[0].get("message", {}).get("content", "").strip()
-        content = re.sub(r"^```json\s*|```$", "", content, flags=re.IGNORECASE).strip()
-        parsed = json.loads(content)
-        scenes = []
-        for idx, sc in enumerate((parsed.get("scenes") or [])[:5]):
-            scenes.append({
-                "id": f"scene_{idx + 1:02d}",
-                "title": str(sc.get("title") or f"Scene {idx + 1}")[:70],
-                "bullets": [str(b)[:68] for b in (sc.get("bullets") or [])[:4]] or ["Key Insight"],
-                "narration": str(sc.get("narration") or sc.get("title") or "Let us look at this step.")[:380],
-                "min_duration_sec": 3.0,
-                "tail_padding_sec": 0.45,
-            })
-        if len(scenes) >= 2:
-            return {
-                "title": str(parsed.get("title") or "Explainer Video")[:90],
-                "aspect_ratio": "9:16" if aspect_ratio == "9:16" else "16:9",
-                "fps": fps,
-                "scenes": scenes,
-            }
-    except Exception as e:
-        print(f"[VideoExplainer] Groq planner fallback: {e}")
+    for model_name in (GROQ_MODEL, "llama-3.1-8b-instant"):
+        try:
+            req = urllib.request.Request(
+                GROQ_CHAT_URL,
+                data=json.dumps({
+                    "model": model_name,
+                    "messages": [
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.35,
+                    "max_tokens": 1400,
+                }).encode("utf-8"),
+                headers={
+                    "Authorization": f"Bearer {key}",
+                    "Content-Type": "application/json",
+                    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+                    "Accept": "application/json",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            content = (raw.get("choices") or [{}])[0].get("message", {}).get("content", "").strip()
+            content = re.sub(r"^```json\s*|```$", "", content, flags=re.IGNORECASE).strip()
+            parsed = json.loads(content)
+            scenes = []
+            for idx, sc in enumerate((parsed.get("scenes") or [])[:5]):
+                scenes.append({
+                    "id": f"scene_{idx + 1:02d}",
+                    "title": str(sc.get("title") or f"Scene {idx + 1}")[:70],
+                    "diagram_type": str(sc.get("diagram_type") or ("flow" if idx % 2 == 0 else "timeline")).lower(),
+                    "nodes": [str(n)[:32] for n in (sc.get("nodes") or sc.get("bullets") or [])[:4]],
+                    "bullets": [str(b)[:68] for b in (sc.get("bullets") or [])[:4]] or ["Key Insight"],
+                    "formula": str(sc.get("formula") or "")[:90],
+                    "narration": str(sc.get("narration") or sc.get("title") or "Let us look at this step.")[:420],
+                    "min_duration_sec": 3.0,
+                    "tail_padding_sec": 0.45,
+                })
+            if len(scenes) >= 2:
+                return {
+                    "title": str(parsed.get("title") or "Explainer Video")[:90],
+                    "aspect_ratio": "9:16" if aspect_ratio == "9:16" else "16:9",
+                    "fps": fps,
+                    "scenes": scenes,
+                }
+        except urllib.error.HTTPError as he:
+            err_body = he.read().decode("utf-8", "ignore")[:240]
+            print(f"[VideoExplainer] Groq planner HTTP {he.code} on {model_name}: {err_body}")
+        except Exception as e:
+            print(f"[VideoExplainer] Groq planner fallback on {model_name}: {e}")
     return _fallback_storyboard(prompt, aspect_ratio, fps)
 
 
@@ -348,16 +361,57 @@ def _render_scene_pil_to_mp4(scene: Dict[str, Any], idx: int, total_scenes: int,
             draw.ellipse((int(width * 0.12) - 120, int(height * 0.78) - 120, int(width * 0.12) + 120, int(height * 0.78) + 120), fill=(167, 139, 250, 32))
 
             margin_x = int(width * 0.08)
-            cur_y = int(height * 0.14)
+            cur_y = int(height * 0.10)
 
             draw.text((margin_x, cur_y), f"SCENE {idx + 1} / {total_scenes}", font=font_badge, fill=(56, 189, 248, 255))
-            cur_y += 42
+            cur_y += 38
 
             for line in title_lines:
                 draw.text((margin_x, cur_y), line, font=font_title, fill=(248, 250, 252, 255))
-                cur_y += 54
+                cur_y += 50
 
-            cur_y += 24
+            cur_y += 14
+            # Visual Diagram Strip (Flow nodes / Formula box)
+            nodes = scene.get("nodes") or []
+            formula = scene.get("formula") or ""
+            diagram_type = scene.get("diagram_type") or "flow"
+
+            if formula and diagram_type == "formula":
+                f_h = 62
+                draw.rounded_rectangle(
+                    (margin_x, cur_y, width - margin_x, cur_y + f_h),
+                    radius=14,
+                    fill=(30, 41, 59, 235),
+                    outline=(167, 139, 250, 200),
+                    width=2,
+                )
+                draw.text((margin_x + 22, cur_y + 17), formula, font=font_bullet, fill=(196, 181, 253, 255))
+                cur_y += f_h + 18
+            elif nodes and len(nodes) >= 2:
+                n_cnt = min(4, len(nodes))
+                gap = 26
+                total_w = width - 2 * margin_x
+                box_w = (total_w - gap * (n_cnt - 1)) // n_cnt
+                box_h = 64
+                for ni in range(n_cnt):
+                    reveal_n = max(0.0, min(1.0, (p - ni * 0.12) / 0.18))
+                    if reveal_n <= 0.02:
+                        continue
+                    bx = margin_x + ni * (box_w + gap)
+                    active_node = (p >= ni / n_cnt) and (p <= (ni + 1.15) / n_cnt)
+                    border_col = (56, 189, 248, 240) if active_node else (71, 85, 105, int(180 * reveal_n))
+                    fill_col = (14, 55, 84, int(230 * reveal_n)) if active_node else (19, 26, 42, int(210 * reveal_n))
+                    draw.rounded_rectangle((bx, cur_y, bx + box_w, cur_y + box_h), radius=12, fill=fill_col, outline=border_col, width=2)
+                    label = nodes[ni][:20]
+                    draw.text((bx + 14, cur_y + 19), label, font=font_badge, fill=(248, 250, 252, int(255 * reveal_n)))
+                    if ni < n_cnt - 1:
+                        ax1 = bx + box_w + 4
+                        ax2 = bx + box_w + gap - 4
+                        ay = cur_y + box_h // 2
+                        draw.line((ax1, ay, ax2, ay), fill=(56, 189, 248, int(220 * reveal_n)), width=3)
+                        draw.polygon([(ax2, ay), (ax2 - 8, ay - 5), (ax2 - 8, ay + 5)], fill=(56, 189, 248, int(220 * reveal_n)))
+                cur_y += box_h + 20
+
             for b_idx, b_text in enumerate(bullets):
                 reveal = max(0.0, min(1.0, (p - b_idx * 0.15) / 0.2))
                 if reveal <= 0.02:
@@ -365,7 +419,9 @@ def _render_scene_pil_to_mp4(scene: Dict[str, Any], idx: int, total_scenes: int,
                 alpha = int(255 * reveal)
                 y_off = int((1.0 - reveal) * 16)
                 card_top = cur_y + y_off
-                card_h = 56
+                card_h = 52
+                if card_top + card_h > int(height * 0.84):
+                    break
                 draw.rounded_rectangle(
                     (margin_x, card_top, width - margin_x, card_top + card_h),
                     radius=14,
@@ -373,12 +429,12 @@ def _render_scene_pil_to_mp4(scene: Dict[str, Any], idx: int, total_scenes: int,
                     outline=(56, 189, 248, int(110 * reveal)),
                     width=2,
                 )
-                draw.ellipse((margin_x + 20, card_top + 22, margin_x + 32, card_top + 34), fill=(56, 189, 248, alpha))
-                draw.text((margin_x + 48, card_top + 14), b_text, font=font_bullet, fill=(241, 245, 249, alpha))
-                cur_y += card_h + 14
+                draw.ellipse((margin_x + 20, card_top + 20, margin_x + 32, card_top + 32), fill=(56, 189, 248, alpha))
+                draw.text((margin_x + 48, card_top + 12), b_text, font=font_bullet, fill=(241, 245, 249, alpha))
+                cur_y += card_h + 12
 
-            # Progress bar
-            bar_y = int(height * 0.91)
+            # Progress bar (below subtitle safe zone)
+            bar_y = int(height * 0.955)
             bar_w = width - 2 * margin_x
             draw.rounded_rectangle((margin_x, bar_y, margin_x + bar_w, bar_y + 8), radius=4, fill=(255, 255, 255, 35))
             fill_w = max(8, int(bar_w * p))
