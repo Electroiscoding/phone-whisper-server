@@ -172,24 +172,37 @@ def proxy_swades_request(handler, port=None, limiter=None):
             return True
 
         if is_sse:
-            handler.wfile.write(b": connected\n\n")
-            handler.wfile.flush()
-            handler.wfile.write(b": stream-open\n\n")
-            handler.wfile.flush()
+            def _write_chunk(data: bytes) -> None:
+                if not data:
+                    return
+                handler.wfile.write(data)
+                handler.wfile.flush()
+
+            _write_chunk(b": connected\n\n")
             reader = resp.fp if getattr(resp, "fp", None) is not None else resp
             raw_sock = getattr(getattr(reader, "raw", None), "_sock", None)
-            while True:
-                if raw_sock is not None and not (hasattr(reader, "peek") and reader.peek(1)):
+            if raw_sock is not None:
+                buf = b""
+                while True:
                     readable, _, _ = select.select([raw_sock], [], [], 2.0)
                     if not readable:
-                        handler.wfile.write(b": ping\n\n")
-                        handler.wfile.flush()
+                        _write_chunk(b": ping\n\n")
                         continue
-                line = reader.readline()
-                if not line:
-                    break
-                handler.wfile.write(line)
-                handler.wfile.flush()
+                    chunk = raw_sock.recv(4096)
+                    if not chunk:
+                        _write_chunk(buf)
+                        break
+                    buf += chunk
+                    while b"\n" in buf:
+                        line, buf = buf.split(b"\n", 1)
+                        _write_chunk(line + b"\n")
+            else:
+                while True:
+                    line = reader.readline()
+                    if not line:
+                        break
+                    _write_chunk(line)
+            return True
         else:
             if payload:
                 handler.wfile.write(payload)
