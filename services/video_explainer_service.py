@@ -305,6 +305,7 @@ def _render_scene_pil_to_mp4(scene: Dict[str, Any], idx: int, total_scenes: int,
     base_g = (15 + 18 * y_grad + 6 * x_grad).clip(0, 255).astype(np.uint8)
     base_b = (28 + 30 * y_grad + 18 * (1 - x_grad)).clip(0, 255).astype(np.uint8)
     bg_arr = np.stack([base_r, base_g, base_b], axis=-1)
+    base_img = Image.fromarray(bg_arr, mode="RGB")
 
     ffmpeg_cmd = [
         FFMPEG_BIN, "-y",
@@ -337,7 +338,7 @@ def _render_scene_pil_to_mp4(scene: Dict[str, Any], idx: int, total_scenes: int,
     try:
         for f_idx in range(total_frames):
             p = f_idx / max(1, total_frames - 1)
-            img = Image.fromarray(bg_arr.copy(), mode="RGB")
+            img = base_img.copy()
             draw = ImageDraw.Draw(img, "RGBA")
 
             # Animated accent orb
