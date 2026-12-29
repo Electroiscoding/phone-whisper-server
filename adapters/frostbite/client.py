@@ -40,7 +40,7 @@ class FrostbiteClient:
                 if self._consec_fail >= 5 or (len(self._recent) >= 20 and err_rate > 0.15) or self.state == "HALF_OPEN":
                     self.state, self._opened_at = "OPEN", time.monotonic()
     def _req_json(self, method: str, path: str, body: Optional[Dict[str, Any]] = None, timeout_s: Optional[float] = None) -> Tuple[int, Dict[str, Any]]:
-        raw = json.dumps(body, default=str).encode("utf-8") if body is not None else b""
+        raw = json.dumps(body, default=str, ensure_ascii=False).encode("utf-8") if body is not None else b""
         hdrs = {"Content-Type": "application/json", "Content-Length": str(len(raw))}
         conn: Optional[http.client.HTTPConnection] = None
         try:
