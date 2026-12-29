@@ -8194,7 +8194,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS, PUT, PATCH, DELETE")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, Accept, Origin, Cache-Control, X-Accel-Buffering, *")
-        self.send_header("Access-Control-Expose-Headers", "X-Frostbite-Engine, X-Frostbite-Model, X-Frostbite-Rank-MLP, X-Frostbite-Fallback, X-Frostbite-Rank-Ms, X-Frostbite-Served-By, X-Frostbite-Proof")
+        self.send_header("Access-Control-Expose-Headers", "X-Frostbite-Engine, X-Frostbite-Model, X-Frostbite-Rank-MLP, X-Frostbite-Fallback, X-Frostbite-Fallback-Reason, X-Frostbite-Rank-Ms, X-Frostbite-Served-By, X-Frostbite-Proof")
         self.send_header("Access-Control-Max-Age", "86400")
         self.send_header("Cross-Origin-Resource-Policy", "cross-origin")
 
@@ -14782,6 +14782,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                 "X-Frostbite-Model": "legacy:py:legacy",
                 "X-Frostbite-Rank-MLP": "0",
                 "X-Frostbite-Fallback": "1",
+                "X-Frostbite-Fallback-Reason": "uds_disabled" if os.environ.get("FROSTBITE_UDS_ENABLED") != "1" else "unknown",
                 "X-Frostbite-Rank-Ms": "0.0",
                 "X-Frostbite-Served-By": "py-redmi9i",
             }
@@ -14794,7 +14795,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                         "request_id": str(payload.get("request_id", f"gw-{int(time.time()*1000)}")),
                         "user_id": str((payload.get("user") or {}).get("email") or payload.get("user_id") or "guest"),
                         "session_id": str(payload.get("session_id", "")),
-                        "limit": max(1, min(50, n)),
+                        "limit": max(1, min(200, n)),
                         "cursor_token": str(payload.get("cursor_token") or ""),
                     }
                     fb_res = self.server._fb_client.sync_and_rank(fb_req, posts=posts)
@@ -14810,8 +14811,11 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                         }
                         if fb_res.get("proof_tag"):
                             fb_hdrs["X-Frostbite-Proof"] = str(fb_res["proof_tag"])
-                except Exception:
+                    else:
+                        fb_hdrs["X-Frostbite-Fallback-Reason"] = str(getattr(self.server._fb_client, "last_reason", "empty_items"))[:48]
+                except Exception as fb_exc:
                     res = None
+                    fb_hdrs["X-Frostbite-Fallback-Reason"] = f"gw_exc:{type(fb_exc).__name__}"[:48]
             if res is None:
                 engine = self._get_recsys_engine()
                 res = engine.recommend(aff=aff, hist_ids=hist_ids, demo=demo, seen=seen, today=today, n=n, fresh=fresh, div=div, eps=eps, posts=posts)
