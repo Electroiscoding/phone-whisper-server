@@ -8194,7 +8194,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS, PUT, PATCH, DELETE")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, Accept, Origin, Cache-Control, X-Accel-Buffering, *")
-        self.send_header("Access-Control-Expose-Headers", "X-Frostbite-Engine, X-Frostbite-Model, X-Frostbite-Rank-MLP, X-Frostbite-Fallback, X-Frostbite-Rank-Ms, X-Frostbite-Served-By, X-Frostbite-Proof, *")
+        self.send_header("Access-Control-Expose-Headers", "X-Frostbite-Engine, X-Frostbite-Model, X-Frostbite-Rank-MLP, X-Frostbite-Fallback, X-Frostbite-Rank-Ms, X-Frostbite-Served-By, X-Frostbite-Proof")
         self.send_header("Access-Control-Max-Age", "86400")
         self.send_header("Cross-Origin-Resource-Policy", "cross-origin")
 
