@@ -14884,6 +14884,13 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                 self._fb_send(200, {"status": "unreachable", "engine": "legacy-py-fallback", "breaker": self.server._fb_client.state})
                 return
             h["breaker"] = self.server._fb_client.state
+            try:
+                import sqlite3 as _sq
+                _con = _sq.connect(os.path.expanduser("~/frostbite/data/frostbite.db"), timeout=1.0)
+                _r = _con.execute("SELECT run_date, status, events_24h, bundle_sha12 FROM nightly_runs ORDER BY run_id DESC LIMIT 1").fetchone()
+                _con.close()
+                if _r: h["last_nightly_run"] = {"run_date": _r[0], "status": _r[1], "events_24h": _r[2], "bundle_sha12": _r[3]}
+            except Exception: pass
             self._fb_send(200, h, {"X-Frostbite-Engine": str(h.get("engine", "cpp-uds-v1")), "X-Frostbite-Fallback": "0"})
         except Exception as e:
             self._fb_send(200, {"status": "error", "error": str(e)})
