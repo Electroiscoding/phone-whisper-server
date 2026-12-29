@@ -29,7 +29,7 @@ export const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS, HEAD, PATCH",
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With, Accept, Origin, Cache-Control, X-Accel-Buffering, x-api-key, Range, *",
-  "Access-Control-Expose-Headers": "*",
+  "Access-Control-Expose-Headers": "X-Frostbite-Engine, X-Frostbite-Model, X-Frostbite-Rank-MLP, X-Frostbite-Fallback, X-Frostbite-Rank-Ms, X-Frostbite-Served-By, X-Frostbite-Proof",
   "Access-Control-Max-Age": "86400",
   "Cross-Origin-Resource-Policy": "cross-origin"
 };

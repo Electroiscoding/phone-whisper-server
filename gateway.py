@@ -14797,7 +14797,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                         "limit": max(1, min(50, n)),
                         "cursor_token": str(payload.get("cursor_token") or ""),
                     }
-                    fb_res = self.server._fb_client.rank(fb_req)
+                    fb_res = self.server._fb_client.sync_and_rank(fb_req, posts=posts)
                     if fb_res and fb_res.get("items"):
                         res = {**fb_res, "posts": fb_res["items"], "engine": fb_res.get("engine", "cpp-uds-v1"), "version": fb_res.get("model_version", "fbm")}
                         fb_hdrs = {
