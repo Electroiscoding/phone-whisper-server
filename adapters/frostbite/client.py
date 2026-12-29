@@ -66,9 +66,7 @@ class FrostbiteClient:
                 seen_h.add(pid); hints.append(pid)
                 with self._lock: known = pid in self._seen_posts
                 if not known:
-                    txt = str(p.get("text") or p.get("caption") or p.get("title") or pid).replace("\x00", "")[:1200]
-                    auth = str(p.get("author") or p.get("authorId") or "anon").replace("\x00", "")[:64]
-                    unseen.append({"post_id": pid, "author_id": auth, "text": txt, "created_ts_ms": int(time.time() * 1000)})
+                    unseen.append({"post_id": pid, "author_id": str(p.get("author") or p.get("authorId") or "anon").replace("\x00", "")[:64], "text": str(p.get("text") or p.get("caption") or p.get("title") or pid).replace("\x00", "")[:1200], "created_ts_ms": int(time.time() * 1000)})
             for i in range(0, len(unseen), 25):
                 try:
                     c, _ = self._req_json("POST", "/v1/items/upsert", {"items": unseen[i:i+25]}, timeout_s=0.50)
@@ -79,15 +77,13 @@ class FrostbiteClient:
                                 if len(self._seen_posts) > 20000: self._seen_posts.popitem(last=False)
                 except Exception: pass
             if hints: payload = {**payload, "candidate_hint_ids": hints, "limit": max(int(payload.get("limit", 20)), min(200, len(hints)))}
-        rank_to = 0.25 if len(payload.get("candidate_hint_ids") or []) > 30 else self.hard_timeout_s
-        return self.rank(payload, timeout_s=rank_to)
+        return self.rank(payload, timeout_s=0.25 if len(payload.get("candidate_hint_ids") or []) > 30 else self.hard_timeout_s)
     def rank(self, payload: Dict[str, Any], timeout_s: Optional[float] = None) -> Optional[Dict[str, Any]]:
         if not self._allow_request(): self.last_reason = "breaker_open"; return None
         try:
             code, data = self._req_json("POST", "/v1/rank", payload, timeout_s=timeout_s)
             ok = (code == 200 and isinstance(data, dict) and "items" in data)
-            self._record_result(ok, "ok" if ok else f"rank_http_{code}")
-            return data if ok else None
+            self._record_result(ok, "ok" if ok else f"rank_http_{code}"); return data if ok else None
         except socket.timeout:
             self._record_result(False, "rank_timeout"); return None
         except Exception as e:
@@ -99,11 +95,9 @@ class FrostbiteClient:
             code, data = self._req_json("POST", "/v1/events/batch", payload)
             self._record_result(code in (200, 202), "ok" if code in (200, 202) else f"ev_http_{code}"); return code, data
         except Exception as e:
-            self._record_result(False, f"ev_err:{type(e).__name__}"); self.enqueue_outbox("/v1/events/batch", payload)
-            return 202, {"status": "queued_outbox", "fallback": True}
+            self._record_result(False, f"ev_err:{type(e).__name__}"); self.enqueue_outbox("/v1/events/batch", payload); return 202, {"status": "queued_outbox", "fallback": True}
     def health(self) -> Optional[Dict[str, Any]]:
-        try:
-            code, data = self._req_json("GET", "/v1/health"); return data if code == 200 else None
+        try: code, data = self._req_json("GET", "/v1/health"); return data if code == 200 else None
         except Exception: return None
     def enqueue_outbox(self, path: str, body: Dict[str, Any]) -> None:
         with self._lock: self.outbox.append((path, body))
