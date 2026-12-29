@@ -8194,7 +8194,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS, PUT, PATCH, DELETE")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, Accept, Origin, Cache-Control, X-Accel-Buffering, *")
-        self.send_header("Access-Control-Expose-Headers", "*")
+        self.send_header("Access-Control-Expose-Headers", "X-Frostbite-Engine, X-Frostbite-Model, X-Frostbite-Rank-MLP, X-Frostbite-Fallback, X-Frostbite-Rank-Ms, X-Frostbite-Served-By, X-Frostbite-Proof, *")
         self.send_header("Access-Control-Max-Age", "86400")
         self.send_header("Cross-Origin-Resource-Policy", "cross-origin")
 
@@ -8390,6 +8390,8 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             self.handle_health()
         elif path in ["/v1/recommend/status", "/v1/rank/stats", "/v1/stats", "/stats"]:
             self.handle_feed_recommend_status()
+        elif path in ["/v1/frostbite/proof", "/frostbite/proof"]:
+            self.handle_frostbite_proof()
         elif path.startswith("/v1/recommend/post/") or path.startswith("/v1/post/"):
             raw_id = path.split("/")[-1]
             self.handle_feed_post_detail(raw_id)
@@ -8830,6 +8832,8 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             self.proxy_bge_rerank()
         elif path in ["/v1/recommend", "/recommend", "/v1/rank", "/rank", "/v1/feed/rank"]:
             self.handle_feed_recommend()
+        elif path in ["/v1/events/batch", "/events/batch"]:
+            self.handle_frostbite_events_batch()
         elif path in ["/v1/audio/speech", "/speech", "/tts", "/v1/tts"]:
             self.handle_tts()
         elif path in ["/v1/images/generations", "/v1/image/generate", "/images/generations", "/v1/images"]:
@@ -14772,11 +14776,50 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             eps = float(payload.get("eps", 0.1))
             posts = payload.get("posts")
 
-            engine = self._get_recsys_engine()
-            res = engine.recommend(aff=aff, hist_ids=hist_ids, demo=demo, seen=seen, today=today, n=n, fresh=fresh, div=div, eps=eps, posts=posts)
+            res = None
+            fb_hdrs = {
+                "X-Frostbite-Engine": "legacy-py-fallback",
+                "X-Frostbite-Model": "legacy:py:legacy",
+                "X-Frostbite-Rank-MLP": "0",
+                "X-Frostbite-Fallback": "1",
+                "X-Frostbite-Rank-Ms": "0.0",
+                "X-Frostbite-Served-By": "py-redmi9i",
+            }
+            if os.environ.get("FROSTBITE_UDS_ENABLED") == "1":
+                try:
+                    from adapters.frostbite.client import FrostbiteClient
+                    if not hasattr(self.server, "_fb_client"):
+                        self.server._fb_client = FrostbiteClient()
+                    fb_req = {
+                        "request_id": str(payload.get("request_id", f"gw-{int(time.time()*1000)}")),
+                        "user_id": str((payload.get("user") or {}).get("email") or payload.get("user_id") or "guest"),
+                        "session_id": str(payload.get("session_id", "")),
+                        "limit": max(1, min(50, n)),
+                        "cursor_token": str(payload.get("cursor_token") or ""),
+                    }
+                    fb_res = self.server._fb_client.rank(fb_req)
+                    if fb_res and fb_res.get("items"):
+                        res = {**fb_res, "posts": fb_res["items"], "engine": fb_res.get("engine", "cpp-uds-v1"), "version": fb_res.get("model_version", "fbm")}
+                        fb_hdrs = {
+                            "X-Frostbite-Engine": str(fb_res.get("engine", "cpp-uds-v1")),
+                            "X-Frostbite-Model": f"{fb_res.get('space_version_id', 1)}:{fb_res.get('bundle_sha256', '0')}:{fb_res.get('model_stage', 'B0')}:{fb_res.get('model_origin', 'stage_b0_formula')}",
+                            "X-Frostbite-Rank-MLP": "1" if fb_res.get("frost_rank_ran") else "0",
+                            "X-Frostbite-Fallback": "0",
+                            "X-Frostbite-Rank-Ms": f"{float(fb_res.get('latency_ms', 0.0)):.2f}",
+                            "X-Frostbite-Served-By": f"{fb_res.get('arch', 'armv8l')}-redmi9i",
+                        }
+                        if fb_res.get("proof_tag"):
+                            fb_hdrs["X-Frostbite-Proof"] = str(fb_res["proof_tag"])
+                except Exception:
+                    res = None
+            if res is None:
+                engine = self._get_recsys_engine()
+                res = engine.recommend(aff=aff, hist_ids=hist_ids, demo=demo, seen=seen, today=today, n=n, fresh=fresh, div=div, eps=eps, posts=posts)
             resp_bytes = json.dumps(res).encode("utf-8")
             self.send_response(200)
             self._send_cors_headers()
+            for hk, hv in fb_hdrs.items():
+                self.send_header(hk, hv)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(resp_bytes)))
             self.end_headers()
@@ -14789,6 +14832,57 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(err_bytes)))
             self.end_headers()
             self.wfile.write(err_bytes)
+
+    def _fb_send(self, status, data, extra_headers=None):
+        raw = json.dumps(data).encode("utf-8")
+        self.send_response(status)
+        self._send_cors_headers()
+        for k, v in (extra_headers or {}).items():
+            self.send_header(k, v)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def handle_frostbite_events_batch(self):
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+            if content_length > 262144:
+                self._fb_send(413, {"error": "payload too large"})
+                return
+            raw_body = self.rfile.read(content_length) if content_length > 0 else b"{}"
+            payload = json.loads(raw_body.decode("utf-8"))
+            if not isinstance(payload, dict) or not isinstance(payload.get("events"), list):
+                self._fb_send(400, {"error": "events array required"})
+                return
+            if os.environ.get("FROSTBITE_UDS_ENABLED") != "1":
+                self._fb_send(202, {"status": "disabled_noop", "accepted": 0}, {"X-Frostbite-Engine": "legacy-py-fallback", "X-Frostbite-Fallback": "1"})
+                return
+            from adapters.frostbite.client import FrostbiteClient
+            if not hasattr(self.server, "_fb_client"):
+                self.server._fb_client = FrostbiteClient()
+            code, data = self.server._fb_client.post_events(payload)
+            is_fb = "1" if data.get("fallback") else "0"
+            self._fb_send(code, data, {"X-Frostbite-Engine": "cpp-uds-v1" if is_fb == "0" else "legacy-py-fallback", "X-Frostbite-Fallback": is_fb})
+        except Exception as e:
+            self._fb_send(400, {"error": str(e)})
+
+    def handle_frostbite_proof(self):
+        if os.environ.get("FROSTBITE_UDS_ENABLED") != "1":
+            self._fb_send(200, {"status": "disabled", "engine": "legacy-py-fallback"})
+            return
+        try:
+            from adapters.frostbite.client import FrostbiteClient
+            if not hasattr(self.server, "_fb_client"):
+                self.server._fb_client = FrostbiteClient()
+            h = self.server._fb_client.health()
+            if not h:
+                self._fb_send(200, {"status": "unreachable", "engine": "legacy-py-fallback", "breaker": self.server._fb_client.state})
+                return
+            h["breaker"] = self.server._fb_client.state
+            self._fb_send(200, h, {"X-Frostbite-Engine": str(h.get("engine", "cpp-uds-v1")), "X-Frostbite-Fallback": "0"})
+        except Exception as e:
+            self._fb_send(200, {"status": "error", "error": str(e)})
 
     def handle_feed_recommend_status(self):
         try:
