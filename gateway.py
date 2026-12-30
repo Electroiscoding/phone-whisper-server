@@ -7042,10 +7042,15 @@ _mesh_sync_thread.start()
 # NOIR COLAB-FRIENDLY SOVEREIGN RUNTIME SYSTEM
 # ==============================================================================
 
+_SESSION_CONTENT_ROOT_CACHE = {}
+
 def _get_session_content_root(session_id="default"):
     home = os.path.expanduser("~")
     sid = re.sub(r"[^A-Za-z0-9_-]", "", str(session_id or "default"))[:64] or "default"
-    ws_content = os.path.realpath(os.path.join(home, "notebook_workspaces", sid, "content"))
+    cached = _SESSION_CONTENT_ROOT_CACHE.get(sid)
+    if cached and _orig_os_path_exists(cached):
+        return cached
+    ws_content = os.path.abspath(os.path.normpath(os.path.join(home, "notebook_workspaces", sid, "content")))
     if not _orig_os_path_exists(ws_content):
         _orig_os_makedirs(ws_content, exist_ok=True)
         _orig_os_makedirs(os.path.join(ws_content, "drive", "MyDrive"), exist_ok=True)
@@ -7060,6 +7065,7 @@ def _get_session_content_root(session_id="default"):
                     shutil.copy2(src_f, dst_f)
                 except Exception:
                     pass
+    _SESSION_CONTENT_ROOT_CACHE[sid] = ws_content
     return ws_content
 
 def _remap_colab_kaggle_path(p):
@@ -7067,13 +7073,13 @@ def _remap_colab_kaggle_path(p):
     if not isinstance(p, (str, bytes, os.PathLike)):
         return p
     p_str = os.fspath(p) if hasattr(os, "fspath") else str(p)
-    home = os.path.expanduser("~")
-    active_root = getattr(_NB_EXEC_TLS, "content_root", None) if "_NB_EXEC_TLS" in globals() else None
-    content_root = active_root or _get_session_content_root("default")
     if p_str == "/content" or p_str.startswith("/content/"):
+        active_root = getattr(_NB_EXEC_TLS, "content_root", None) if "_NB_EXEC_TLS" in globals() else None
+        content_root = active_root or _get_session_content_root("default")
         rel = p_str[len("/content"):].lstrip("/")
         return os.path.join(content_root, rel) if rel else content_root
     if p_str == "/kaggle" or p_str.startswith("/kaggle/"):
+        home = os.path.expanduser("~")
         rel = p_str[len("/kaggle"):].lstrip("/")
         return os.path.join(home, "kaggle", rel)
     return p
