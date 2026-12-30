@@ -15978,6 +15978,9 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                     _ts = _con.execute("SELECT stage, api_retired, pool_rows, fail_days, psi, local_macro_f1, disambig_acc FROM topic_state WHERE id=1").fetchone()
                     _cl = _con.execute("SELECT COUNT(*) FROM items WHERE COALESCE(topic_bucket,-1) >= 0").fetchone()[0]
                     _tot = _con.execute("SELECT COUNT(*) FROM items").fetchone()[0]
+                    _vtp = _con.execute("SELECT COUNT(*) FROM items WHERE COALESCE(media_thumb_urls,'[]') != '[]' AND COALESCE(media_thumb_urls,'[]') != ''").fetchone()[0]
+                    _vfi = _con.execute("SELECT COUNT(*) FROM items WHERE topic_source='vision_fused'").fetchone()[0]
+                    h["video_thumb_posts"], h["vision_fused_items"] = _vtp, _vfi
                     if _ts:
                         h["topic_state"] = {"stage": _ts[0], "api_retired": bool(_ts[1]), "pool_rows": _ts[2], "fail_days": _ts[3], "psi": _ts[4], "local_macro_f1": _ts[5], "disambig_acc": _ts[6], "classified_items": _cl, "unclassified_items": max(0, _tot - _cl)}
                 except Exception: pass

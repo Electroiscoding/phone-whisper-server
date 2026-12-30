@@ -69,7 +69,9 @@ class FrostbiteClient:
                 if not known:
                     raw_t = str(p.get("text") or p.get("caption") or p.get("body") or p.get("title") or "").replace("\x00", "")[:2048]
                     m_url = str(p.get("image") or p.get("mediaUrl") or p.get("videoUrl") or p.get("media_url") or "")[:512]
-                    unseen.append({"post_id": pid, "author_id": str(p.get("author") or p.get("authorId") or "anon").replace("\x00", "")[:64], "text": raw_t or pid, "raw_text": raw_t, "media_url": m_url, "media_type": str(p.get("mediaType") or p.get("media_type") or "")[:32], "created_ts_ms": int(time.time() * 1000)})
+                    raw_th = p.get("mediaThumbUrls") or p.get("media_thumb_urls") or []
+                    thumbs = [str(u)[:512] for u in raw_th if isinstance(u, str) and u.startswith("https://")][:3] if isinstance(raw_th, list) else []
+                    unseen.append({"post_id": pid, "author_id": str(p.get("author") or p.get("authorId") or "anon").replace("\x00", "")[:64], "text": raw_t or pid, "raw_text": raw_t, "media_url": m_url, "media_type": str(p.get("mediaType") or p.get("media_type") or "")[:32], "media_thumb_urls": thumbs, "created_ts_ms": int(time.time() * 1000)})
             t_sync0 = time.monotonic()
             for i in range(0, len(unseen), 25):
                 if i > 0 and (time.monotonic() - t_sync0) >= 0.45: break
