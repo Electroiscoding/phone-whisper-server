@@ -11135,7 +11135,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
     _MULTIPART_CHUNK_BUF = 65536
     _MULTIPART_DEFAULT_CHUNK_SIZE = 8388608
 
-    def _send_json_response(self, status_code, payload):
+    def _send_multipart_json(self, status_code, payload):
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status_code)
         self._send_cors_headers()
@@ -11196,7 +11196,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         if self.headers.get("x-api-key") or self.headers.get("authorization"):
             tenant = self._authenticate_storage_request()
             if tenant and tenant.get("restrictions") == "read_only":
-                self._send_json_response(403, {"error": "Forbidden: read_only API key cannot perform upload operations"})
+                self._send_multipart_json(403, {"error": "Forbidden: read_only API key cannot perform upload operations"})
                 return False
         return True
 
@@ -11205,7 +11205,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         if action == "status" and self._valid_upload_id(upload_id):
             self.handle_multipart_status(upload_id)
         else:
-            self._send_json_response(404, {"error": f"Unknown multipart GET endpoint: {raw_path}"})
+            self._send_multipart_json(404, {"error": f"Unknown multipart GET endpoint: {raw_path}"})
 
     def _dispatch_multipart_write(self, raw_path, method="POST"):
         action, upload_id, part_idx = self._parse_multipart_route(raw_path)
@@ -11216,7 +11216,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         elif action == "complete" and method == "POST" and self._valid_upload_id(upload_id):
             self.handle_multipart_complete(upload_id)
         else:
-            self._send_json_response(404, {"error": f"Unknown multipart {method} endpoint: {raw_path}"})
+            self._send_multipart_json(404, {"error": f"Unknown multipart {method} endpoint: {raw_path}"})
 
     def handle_multipart_init(self):
         if not self._check_multipart_write_permission():
@@ -11228,7 +11228,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             folder = self._sanitize_multipart_segment(payload.get("folder") or "media", allow_slash=True) or "media"
             filename = self._sanitize_multipart_segment(payload.get("filename"), allow_slash=False)
             if not filename:
-                self._send_json_response(400, {"error": "filename is required"})
+                self._send_multipart_json(400, {"error": "filename is required"})
                 return
             total_size = int(payload.get("total_size", 0))
             chunk_size = int(payload.get("chunk_size") or self._MULTIPART_DEFAULT_CHUNK_SIZE)
@@ -11236,7 +11236,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                 chunk_size = self._MULTIPART_DEFAULT_CHUNK_SIZE
             total_parts = int(payload.get("total_parts") or max(1, (total_size + chunk_size - 1) // chunk_size))
             if total_size < 0 or total_parts <= 0:
-                self._send_json_response(400, {"error": "Invalid total_size or total_parts"})
+                self._send_multipart_json(400, {"error": "Invalid total_size or total_parts"})
                 return
 
             upload_id = uuid.uuid4().hex
@@ -11258,14 +11258,14 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                 f.write(json.dumps(meta).encode("utf-8"))
                 f.flush()
             os.replace(meta_tmp, meta_path)
-            self._send_json_response(200, {
+            self._send_multipart_json(200, {
                 "success": True,
                 "upload_id": upload_id,
                 "chunk_size": chunk_size,
                 "total_parts": total_parts,
             })
         except Exception as e:
-            self._send_json_response(400, {"error": str(e)})
+            self._send_multipart_json(400, {"error": str(e)})
 
     def _drain_request_body(self):
         """Drain unread request body bytes so HTTP/1.1 keep-alive sockets stay aligned."""
@@ -11286,7 +11286,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         meta_path = os.path.join(session_dir, "meta.json")
         with self._get_multipart_lock(upload_id):
             if not os.path.isfile(meta_path):
-                self._send_json_response(404, {"error": "Upload session not found"})
+                self._send_multipart_json(404, {"error": "Upload session not found"})
                 return
             with open(meta_path, "rb") as f:
                 meta = json.loads(f.read().decode("utf-8"))
@@ -11299,7 +11299,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                         uploaded_parts.append(int(stem))
                         received_bytes += os.path.getsize(os.path.join(session_dir, entry))
             uploaded_parts.sort()
-            self._send_json_response(200, {
+            self._send_multipart_json(200, {
                 "uploaded_parts": uploaded_parts,
                 "total_parts": meta["total_parts"],
                 "received_bytes": received_bytes,
@@ -11309,24 +11309,24 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         if not self._check_multipart_write_permission():
             return
         if not str(part_idx_str).isdigit():
-            self._send_json_response(400, {"error": "Invalid part_index"})
+            self._send_multipart_json(400, {"error": "Invalid part_index"})
             return
         part_idx = int(part_idx_str)
         base_dir = self._get_multipart_base_dir()
         session_dir = os.path.join(base_dir, ".multipart_uploads", upload_id)
         meta_path = os.path.join(session_dir, "meta.json")
         if not os.path.isfile(meta_path):
-            self._send_json_response(404, {"error": "Upload session not found"})
+            self._send_multipart_json(404, {"error": "Upload session not found"})
             return
         with open(meta_path, "rb") as f:
             meta = json.loads(f.read().decode("utf-8"))
         if part_idx < 0 or part_idx >= int(meta["total_parts"]):
-            self._send_json_response(400, {"error": f"part_index {part_idx} out of range"})
+            self._send_multipart_json(400, {"error": f"part_index {part_idx} out of range"})
             return
 
         remaining = int(self.headers.get("Content-Length", 0))
         if remaining < 0:
-            self._send_json_response(400, {"error": "Invalid Content-Length"})
+            self._send_multipart_json(400, {"error": "Invalid Content-Length"})
             return
 
         part_path = os.path.join(session_dir, f"{part_idx}.part")
@@ -11346,7 +11346,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                 if not os.path.isdir(session_dir):
                     raise FileNotFoundError("Upload session closed")
                 os.replace(tmp_path, part_path)
-            self._send_json_response(200, {
+            self._send_multipart_json(200, {
                 "success": True,
                 "upload_id": upload_id,
                 "part_index": part_idx,
@@ -11358,7 +11358,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                     os.remove(tmp_path)
                 except OSError:
                     pass
-            self._send_json_response(400, {"error": str(e)})
+            self._send_multipart_json(400, {"error": str(e)})
 
     def handle_multipart_complete(self, upload_id):
         self._drain_request_body()
@@ -11371,14 +11371,14 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         with self._get_multipart_lock(upload_id):
             try:
                 if not os.path.isfile(meta_path):
-                    self._send_json_response(404, {"error": "Upload session not found"})
+                    self._send_multipart_json(404, {"error": "Upload session not found"})
                     return
                 with open(meta_path, "rb") as f:
                     meta = json.loads(f.read().decode("utf-8"))
                 total_parts = int(meta["total_parts"])
                 missing = [i for i in range(total_parts) if not os.path.isfile(os.path.join(session_dir, f"{i}.part"))]
                 if missing:
-                    self._send_json_response(400, {"error": "Missing parts", "missing_parts": missing})
+                    self._send_multipart_json(400, {"error": "Missing parts", "missing_parts": missing})
                     return
 
                 folder = meta["folder"]
@@ -11387,7 +11387,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                 real_base = os.path.realpath(base_dir)
                 real_dest_dir = os.path.realpath(dest_dir)
                 if not (real_dest_dir == real_base or real_dest_dir.startswith(real_base + os.sep)):
-                    self._send_json_response(400, {"error": "Invalid target folder"})
+                    self._send_multipart_json(400, {"error": "Invalid target folder"})
                     return
                 os.makedirs(dest_dir, exist_ok=True)
                 dest_path = os.path.join(dest_dir, filename)
@@ -11423,7 +11423,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                 with self._MULTIPART_LOCK_GUARD:
                     self._MULTIPART_SESSION_LOCKS.pop(upload_id, None)
 
-                self._send_json_response(200, {
+                self._send_multipart_json(200, {
                     "success": True,
                     "url": f"/v1/storage/objects/{folder}/{filename}",
                     "fileUrl": f"/media/{folder}/{filename}",
@@ -11435,7 +11435,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                         os.remove(dest_tmp)
                     except OSError:
                         pass
-                self._send_json_response(500, {"error": str(e)})
+                self._send_multipart_json(500, {"error": str(e)})
 
     def handle_sync_list(self):
         """Returns JSON catalog of all local files across NetuarkMedia and ObjectStore for cluster peer synchronizers"""
