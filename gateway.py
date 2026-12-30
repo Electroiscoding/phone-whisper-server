@@ -7042,15 +7042,37 @@ _mesh_sync_thread.start()
 # NOIR COLAB-FRIENDLY SOVEREIGN RUNTIME SYSTEM
 # ==============================================================================
 
+def _get_session_content_root(session_id="default"):
+    home = os.path.expanduser("~")
+    sid = re.sub(r"[^A-Za-z0-9_-]", "", str(session_id or "default"))[:64] or "default"
+    ws_content = os.path.realpath(os.path.join(home, "notebook_workspaces", sid, "content"))
+    if not _orig_os_path_exists(ws_content):
+        _orig_os_makedirs(ws_content, exist_ok=True)
+        _orig_os_makedirs(os.path.join(ws_content, "drive", "MyDrive"), exist_ok=True)
+        sd = os.path.join(ws_content, "sample_data")
+        _orig_os_makedirs(sd, exist_ok=True)
+        src_sd = os.path.join(home, "content", "sample_data")
+        for fn in ("california_housing_train.csv", "mnist_train_small.csv", "README.md"):
+            dst_f = os.path.join(sd, fn)
+            src_f = os.path.join(src_sd, fn)
+            if _orig_os_path_exists(src_f) and not _orig_os_path_exists(dst_f):
+                try:
+                    shutil.copy2(src_f, dst_f)
+                except Exception:
+                    pass
+    return ws_content
+
 def _remap_colab_kaggle_path(p):
-    """Maps virtual /content and /kaggle root paths to Termux $HOME locations."""
+    """Maps virtual /content and /kaggle root paths to isolated session workspace locations."""
     if not isinstance(p, (str, bytes, os.PathLike)):
         return p
     p_str = os.fspath(p) if hasattr(os, "fspath") else str(p)
     home = os.path.expanduser("~")
+    active_root = getattr(_NB_EXEC_TLS, "content_root", None) if "_NB_EXEC_TLS" in globals() else None
+    content_root = active_root or _get_session_content_root("default")
     if p_str == "/content" or p_str.startswith("/content/"):
         rel = p_str[len("/content"):].lstrip("/")
-        return os.path.join(home, "content", rel)
+        return os.path.join(content_root, rel) if rel else content_root
     if p_str == "/kaggle" or p_str.startswith("/kaggle/"):
         rel = p_str[len("/kaggle"):].lstrip("/")
         return os.path.join(home, "kaggle", rel)
@@ -7090,11 +7112,17 @@ _orig_os_getcwd = os.getcwd
 def _colab_getcwd():
     cwd = _orig_os_getcwd()
     home = os.path.expanduser("~")
-    content_root = os.path.join(home, "content")
+    active_root = getattr(_NB_EXEC_TLS, "content_root", None) if "_NB_EXEC_TLS" in globals() else None
+    content_root = active_root or _get_session_content_root("default")
     if cwd == content_root:
         return "/content"
     if cwd.startswith(content_root + "/"):
         return "/content" + cwd[len(content_root):]
+    legacy_root = os.path.join(home, "content")
+    if cwd == legacy_root:
+        return "/content"
+    if cwd.startswith(legacy_root + "/"):
+        return "/content" + cwd[len(legacy_root):]
     kaggle_root = os.path.join(home, "kaggle")
     if cwd == kaggle_root:
         return "/kaggle"
@@ -7188,6 +7216,31 @@ os.path.getmtime = lambda p: _orig_os_path_getmtime(_remap_colab_kaggle_path(p))
 
 _orig_os_path_getctime = os.path.getctime
 os.path.getctime = lambda p: _orig_os_path_getctime(_remap_colab_kaggle_path(p))
+
+# Hook sqlite3.connect so C-level sqlite3('/content/...') opens the remapped workspace path
+import sqlite3 as _sqlite3_mod
+_orig_sqlite3_connect = _sqlite3_mod.connect
+def _colab_sqlite3_connect(database, *args, **kwargs):
+    if isinstance(database, (str, bytes, os.PathLike)) and str(database) != ":memory:":
+        db_str = os.fspath(database) if hasattr(os, "fspath") else str(database)
+        if db_str.startswith("file:/content"):
+            rest = db_str[len("file:"):]
+            q_idx = rest.find("?")
+            p_part = rest[:q_idx] if q_idx != -1 else rest
+            q_part = rest[q_idx:] if q_idx != -1 else ""
+            mapped = _remap_colab_kaggle_path(p_part)
+            database = f"file:{mapped}{q_part}"
+        else:
+            database = _remap_colab_kaggle_path(database)
+        try:
+            p_chk = database[5:].split("?", 1)[0] if isinstance(database, str) and database.startswith("file:") else (os.fspath(database) if hasattr(os, "fspath") else str(database))
+            parent = os.path.dirname(p_chk)
+            if parent and not _orig_os_path_exists(parent):
+                _orig_os_makedirs(parent, exist_ok=True)
+        except Exception:
+            pass
+    return _orig_sqlite3_connect(database, *args, **kwargs)
+_sqlite3_mod.connect = _colab_sqlite3_connect
 
 _NB_EXEC_TLS = threading.local()
 
@@ -8583,8 +8636,8 @@ class NotebookKernelSession:
         self.created_at = time.time()
         self.last_used = time.time()
         self.is_busy = False
-        self.cwd = os.path.join(os.path.expanduser("~"), "content")
-        os.makedirs(self.cwd, exist_ok=True)
+        self.cwd = _get_session_content_root(self.session_id)
+        _orig_os_makedirs(self.cwd, exist_ok=True)
 
     def execute(self, code_text, stream_callback=None):
         with self.lock:
@@ -8592,11 +8645,13 @@ class NotebookKernelSession:
             self.last_used = time.time()
             self.execution_count += 1
             t_start = time.perf_counter()
+            ws_root = _get_session_content_root(self.session_id)
+            _NB_EXEC_TLS.content_root = ws_root
             
             old_proc_cwd = _orig_os_getcwd()
             try:
                 real_target = _remap_colab_kaggle_path(self.cwd)
-                os.makedirs(real_target, exist_ok=True)
+                _orig_os_makedirs(real_target, exist_ok=True)
                 _orig_os_chdir(real_target)
             except Exception:
                 pass
@@ -8791,7 +8846,7 @@ class NotebookKernelSession:
 
             def _snapshot_ws():
                 snap = {}
-                ws_root = os.path.join(os.path.expanduser("~"), "content")
+                ws_root = _get_session_content_root(self.session_id)
                 if not _orig_os_path_exists(ws_root):
                     return snap
                 skip_dirs = {".git", "__pycache__", ".ipynb_checkpoints", "drive", "sample_data"}
@@ -8856,6 +8911,7 @@ class NotebookKernelSession:
                         _orig_os_chdir(old_proc_cwd)
                     except Exception:
                         pass
+                    _NB_EXEC_TLS.content_root = None
             else:
                 _NB_EXEC_TLS.stream_callback = None
                 _NB_EXEC_TLS.outputs = None
@@ -8867,10 +8923,11 @@ class NotebookKernelSession:
                     _orig_os_chdir(old_proc_cwd)
                 except Exception:
                     pass
+                _NB_EXEC_TLS.content_root = None
 
             after_files = _snapshot_ws()
             generated_files = []
-            ws_root = os.path.join(os.path.expanduser("~"), "content")
+            ws_root = _get_session_content_root(self.session_id)
             for rel, meta_tup in sorted(after_files.items()):
                 if before_files.get(rel) != meta_tup:
                     fp = os.path.join(ws_root, rel)
@@ -12926,11 +12983,10 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         _notebook_kernel_mgr.reset_session(session_id)
         self._send_json_response({"status": "reset_ok", "session_id": session_id})
 
-    def _resolve_nb_workspace_path(self, raw_path: str):
+    def _resolve_nb_workspace_path(self, raw_path: str, session_id: str = "default"):
         """Resolves /content/..., /kaggle/..., or relative workspace paths safely using realpath."""
         home = os.path.expanduser("~")
-        content_root = _orig_os_path_exists(os.path.join(home, "content")) and os.path.realpath(os.path.join(home, "content")) or os.path.realpath(os.path.join(home, "content"))
-        _orig_os_makedirs(content_root, exist_ok=True)
+        content_root = _get_session_content_root(session_id)
         kaggle_root = os.path.realpath(os.path.join(home, "kaggle"))
 
         p = urllib.parse.unquote(str(raw_path or "/content")).replace("\\", "/").strip()
@@ -12965,7 +13021,8 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
     def handle_notebook_files_get(self, parsed):
         qs = urllib.parse.parse_qs(parsed.query)
         req_path = qs.get("path", ["/content"])[0]
-        target, display_path, _ = self._resolve_nb_workspace_path(req_path)
+        session_id = qs.get("session_id", ["default"])[0]
+        target, display_path, _ = self._resolve_nb_workspace_path(req_path, session_id=session_id)
         if not target:
             self._send_json_response({"error": "Access denied", "path": req_path, "entries": []}, status=403)
             return
@@ -13003,8 +13060,8 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                     "mtime": mtime,
                     "mime": mime,
                     "preview_type": ptype,
-                    "url": None if is_dir else f"/api/notebook/file?path={urllib.parse.quote(item_path)}",
-                    "download_url": None if is_dir else f"/api/notebook/file?path={urllib.parse.quote(item_path)}&download=1",
+                    "url": None if is_dir else f"/api/notebook/file?session_id={urllib.parse.quote(session_id)}&path={urllib.parse.quote(item_path)}",
+                    "download_url": None if is_dir else f"/api/notebook/file?session_id={urllib.parse.quote(session_id)}&path={urllib.parse.quote(item_path)}&download=1",
                 })
         except Exception as e:
             self._send_json_response({"error": str(e), "entries": []}, status=500)
@@ -13074,11 +13131,12 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
     def handle_notebook_file_get(self, parsed):
         qs = urllib.parse.parse_qs(parsed.query)
         req_path = qs.get("path", [""])[0]
+        session_id = qs.get("session_id", ["default"])[0]
         as_download = qs.get("download", ["0"])[0] in ("1", "true", "yes")
         if not req_path:
             self._send_json_response({"error": "Missing path parameter"}, status=400)
             return
-        target, _, _ = self._resolve_nb_workspace_path(req_path)
+        target, _, _ = self._resolve_nb_workspace_path(req_path, session_id=session_id)
         if not target:
             self._send_json_response({"error": "Access denied"}, status=403)
             return
@@ -13120,6 +13178,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                 b_bytes = ("--" + boundary).encode("utf-8")
                 segments = raw_body.split(b_bytes)
                 dest_dir = "/content"
+                session_id = "default"
                 uploaded = []
                 file_items = []
                 for seg in segments:
@@ -13135,7 +13194,9 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                         file_items.append((os.path.basename(m_fn.group(1)), val))
                     elif m_name and m_name.group(1) == "path":
                         dest_dir = val.decode("utf-8", errors="replace").strip() or "/content"
-                target_dir, disp_dir, _ = self._resolve_nb_workspace_path(dest_dir)
+                    elif m_name and m_name.group(1) == "session_id":
+                        session_id = val.decode("utf-8", errors="replace").strip() or "default"
+                target_dir, disp_dir, _ = self._resolve_nb_workspace_path(dest_dir, session_id=session_id)
                 if not target_dir:
                     self._send_json_response({"error": "Invalid destination path"}, status=403)
                     return
@@ -13162,10 +13223,11 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         filename = os.path.basename(payload.get("filename", "").strip())
         data_b64 = payload.get("data", "")
         dest_dir = payload.get("path", "/content").strip() or "/content"
+        session_id = payload.get("session_id", "default").strip() or "default"
         if not filename or ".." in filename or "/" in filename:
             self._send_json_response({"error": "Invalid filename"}, status=400)
             return
-        target_dir, disp_dir, _ = self._resolve_nb_workspace_path(dest_dir)
+        target_dir, disp_dir, _ = self._resolve_nb_workspace_path(dest_dir, session_id=session_id)
         if not target_dir:
             self._send_json_response({"error": "Access denied"}, status=403)
             return
@@ -13186,7 +13248,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         except Exception as e:
             self._send_json_response({"error": f"Invalid JSON: {e}"}, status=400)
             return
-        target, disp, _ = self._resolve_nb_workspace_path(payload.get("path", ""))
+        target, disp, _ = self._resolve_nb_workspace_path(payload.get("path", ""), session_id=payload.get("session_id", "default"))
         if not target:
             self._send_json_response({"error": "Invalid path"}, status=403)
             return
@@ -13203,8 +13265,9 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         except Exception as e:
             self._send_json_response({"error": f"Invalid JSON: {e}"}, status=400)
             return
-        src_p, _, _ = self._resolve_nb_workspace_path(payload.get("old_path", ""))
-        dst_p, dst_disp, _ = self._resolve_nb_workspace_path(payload.get("new_path", ""))
+        sid = payload.get("session_id", "default")
+        src_p, _, _ = self._resolve_nb_workspace_path(payload.get("old_path", ""), session_id=sid)
+        dst_p, dst_disp, _ = self._resolve_nb_workspace_path(payload.get("new_path", ""), session_id=sid)
         if not src_p or not dst_p:
             self._send_json_response({"error": "Invalid path"}, status=403)
             return
@@ -13221,7 +13284,8 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
     def handle_notebook_file_delete(self, parsed):
         qs = urllib.parse.parse_qs(parsed.query)
         req_path = qs.get("path", [""])[0]
-        target, disp, _ = self._resolve_nb_workspace_path(req_path)
+        session_id = qs.get("session_id", ["default"])[0]
+        target, disp, _ = self._resolve_nb_workspace_path(req_path, session_id=session_id)
         if not target or disp in ("/content", "/kaggle"):
             self._send_json_response({"error": "Invalid or protected path"}, status=403)
             return

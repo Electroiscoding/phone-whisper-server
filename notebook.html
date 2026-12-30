@@ -1843,6 +1843,18 @@
 
   <script>
     const API_BASE = window.location.origin;
+    const NB_SESSION_ID = (() => {
+      try {
+        let sid = localStorage.getItem("noir_nb_session_id");
+        if (!sid || !/^[A-Za-z0-9_-]{8,64}$/.test(sid)) {
+          sid = "nb_" + (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "").slice(0, 16) : (Date.now().toString(36) + Math.random().toString(36).slice(2, 10)));
+          localStorage.setItem("noir_nb_session_id", sid);
+        }
+        return sid;
+      } catch (_) {
+        return "nb_" + Date.now().toString(36);
+      }
+    })();
     let executionCounter = 0;
 
     // Dynamic execution favicon & tab title state manager
@@ -2074,7 +2086,7 @@
         fetch(`${API_BASE}/v1/notebook/reset`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ session_id: "default" })
+          body: JSON.stringify({ session_id: NB_SESSION_ID })
         }).catch(() => {});
       } catch (_) {}
 
@@ -2224,7 +2236,7 @@
             "Content-Type": "application/json",
             "Accept": "text/event-stream"
           },
-          body: JSON.stringify({ code: cell.content, session_id: "default", stream: true }),
+          body: JSON.stringify({ code: cell.content, session_id: NB_SESSION_ID, stream: true }),
           signal: currentAbortController.signal
         });
 
@@ -2617,7 +2629,7 @@
     async function fetchSystemMetrics() {
       const pingStart = performance.now();
       try {
-        const res = await fetch(`${API_BASE}/v1/notebook/session?session_id=default`);
+        const res = await fetch(`${API_BASE}/v1/notebook/session?session_id=${encodeURIComponent(NB_SESSION_ID)}`);
         lastKnownPing = Math.round(performance.now() - pingStart);
         if (res.ok) {
           const data = await res.json();
@@ -3342,7 +3354,14 @@ sys.modules['kaggle_secrets'].UserSecretsClient = _MockKaggleSecrets
         }
         if (b["text/html"]) {
           const rawHtml = String(b["text/html"]);
-          const wrapped = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:8px;font-family:system-ui,-apple-system,sans-serif;color:#111;background:#fff;}img{max-width:100%;height:auto;}table{border-collapse:collapse;font-size:12px;}th,td{border:1px solid #ddd;padding:4px 8px;}</style></head><body>${rawHtml}<script>setTimeout(()=>{try{parent.postMessage({noirFrameHeight:document.documentElement.scrollHeight},"*");}catch(e){}},60);<\/script></body></html>`;
+          const resolvedHtml = rawHtml.replace(/\b(src|href)=("|')([^"']+)\2/gi, (m, attr, q, val) => {
+            const v = val.trim();
+            if (!v || /^(https?:|data:|blob:|mailto:|javascript:|#|\/)/i.test(v)) return m;
+            const cleanRel = v.replace(/^\.\//, "");
+            const absUrl = `${API_BASE}/api/notebook/file?session_id=${encodeURIComponent(NB_SESSION_ID)}&path=${encodeURIComponent("/content/" + cleanRel)}`;
+            return `${attr}=${q}${absUrl}${q}`;
+          });
+          const wrapped = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:8px;font-family:system-ui,-apple-system,sans-serif;color:#111;background:#fff;}img{max-width:100%;height:auto;}table{border-collapse:collapse;font-size:12px;}th,td{border:1px solid #ddd;padding:4px 8px;}</style></head><body>${resolvedHtml}<script>setTimeout(()=>{try{parent.postMessage({noirFrameHeight:document.documentElement.scrollHeight},"*");}catch(e){}},60);<\/script></body></html>`;
           const encoded = btoa(unescape(encodeURIComponent(wrapped)));
           const htmlDl = "data:text/html;charset=utf-8," + encodeURIComponent(rawHtml);
           return `<div class="nb-rich-block">
@@ -3528,7 +3547,7 @@ sys.modules['kaggle_secrets'].UserSecretsClient = _MockKaggleSecrets
       await fetch(`${API_BASE}/api/notebook/mkdir`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: full })
+        body: JSON.stringify({ path: full, session_id: NB_SESSION_ID })
       });
       renderFiles(document.getElementById("drawerBody"));
     }
@@ -3539,6 +3558,7 @@ sys.modules['kaggle_secrets'].UserSecretsClient = _MockKaggleSecrets
       const treeContainer = document.getElementById("fileTreeContainer");
       if (treeContainer) treeContainer.innerHTML = `<div style="color:var(--colab-text-secondary); padding:8px 0;">Uploading ${fileList.length} file(s)...</div>`;
       const fd = new FormData();
+      fd.append("session_id", NB_SESSION_ID);
       fd.append("path", currentFilesPath);
       for (const file of fileList) fd.append("file", file, file.name);
       try {
@@ -3559,7 +3579,7 @@ sys.modules['kaggle_secrets'].UserSecretsClient = _MockKaggleSecrets
 
     async function loadFolderEntries(dirPath, targetEl) {
       try {
-        const res = await fetch(`${API_BASE}/api/notebook/files?path=${encodeURIComponent(dirPath)}`);
+        const res = await fetch(`${API_BASE}/api/notebook/files?session_id=${encodeURIComponent(NB_SESSION_ID)}&path=${encodeURIComponent(dirPath)}`);
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`);
         }
@@ -3628,7 +3648,7 @@ sys.modules['kaggle_secrets'].UserSecretsClient = _MockKaggleSecrets
       await fetch(`${API_BASE}/api/notebook/rename`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ old_path: oldPath, new_path: dir + next.trim() })
+        body: JSON.stringify({ old_path: oldPath, new_path: dir + next.trim(), session_id: NB_SESSION_ID })
       });
       renderFiles(document.getElementById("drawerBody"));
     }
@@ -3636,7 +3656,7 @@ sys.modules['kaggle_secrets'].UserSecretsClient = _MockKaggleSecrets
     async function deleteWorkspaceFile(filePath, evt) {
       if (evt) evt.stopPropagation();
       if (!confirm(`Delete ${filePath}?`)) return;
-      await fetch(`${API_BASE}/api/notebook/file?path=${encodeURIComponent(filePath)}`, { method: "DELETE" });
+      await fetch(`${API_BASE}/api/notebook/file?session_id=${encodeURIComponent(NB_SESSION_ID)}&path=${encodeURIComponent(filePath)}`, { method: "DELETE" });
       renderFiles(document.getElementById("drawerBody"));
     }
 
@@ -3696,7 +3716,7 @@ sys.modules['kaggle_secrets'].UserSecretsClient = _MockKaggleSecrets
       const filename = filePath.split("/").pop();
       showToast(`Downloading ${filename}...`);
       const link = document.createElement("a");
-      link.href = `${API_BASE}/api/notebook/file?path=${encodeURIComponent(filePath)}&download=1`;
+      link.href = `${API_BASE}/api/notebook/file?session_id=${encodeURIComponent(NB_SESSION_ID)}&path=${encodeURIComponent(filePath)}&download=1`;
       link.download = filename;
       document.body.appendChild(link);
       link.click();
@@ -3740,7 +3760,7 @@ sys.modules['kaggle_secrets'].UserSecretsClient = _MockKaggleSecrets
       if (icon) icon.style.animation = "spin 0.8s linear infinite";
       showToast("Restarting sovereign Python runtime...");
       try {
-        const res = await fetch(`${API_BASE}/v1/notebook/reset`, { method: "POST" });
+        const res = await fetch(`${API_BASE}/v1/notebook/reset`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session_id: NB_SESSION_ID }) });
         if (res.ok) {
           showToast("Kernel restarted. State fresh.");
           fetchSystemMetrics();
@@ -3789,7 +3809,7 @@ sys.modules['kaggle_secrets'].UserSecretsClient = _MockKaggleSecrets
         const res = await fetch(`${API_BASE}/v1/notebook/execute`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code: `!${cmd}` })
+          body: JSON.stringify({ code: `!${cmd}`, session_id: NB_SESSION_ID })
         });
         const data = await res.json();
         const respDiv = document.createElement("div");
