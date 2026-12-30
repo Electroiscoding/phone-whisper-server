@@ -66,7 +66,7 @@ class FrostbiteClient:
                 seen_h.add(pid); hints.append(pid)
                 with self._lock: known = pid in self._seen_posts
                 if not known:
-                    unseen.append({"post_id": pid, "author_id": str(p.get("author") or p.get("authorId") or "anon").replace("\x00", "")[:64], "text": str(p.get("text") or p.get("caption") or p.get("title") or pid).replace("\x00", "")[:1200], "created_ts_ms": int(time.time() * 1000)})
+                    unseen.append({"post_id": pid, "author_id": str(p.get("author") or p.get("authorId") or "anon").replace("\x00", "")[:64], "text": str(p.get("text") or p.get("caption") or p.get("title") or pid).replace("\x00", "")[:1200], "media_url": str(p.get("image") or p.get("mediaUrl") or p.get("videoUrl") or p.get("media_url") or "")[:512], "media_type": str(p.get("mediaType") or p.get("media_type") or "")[:32], "created_ts_ms": int(time.time() * 1000)})
             for i in range(0, len(unseen), 25):
                 try:
                     c, _ = self._req_json("POST", "/v1/items/upsert", {"items": unseen[i:i+25]}, timeout_s=0.50)
