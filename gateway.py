@@ -7133,6 +7133,503 @@ os.walk = _safe_os_walk
 _orig_os_makedirs = os.makedirs
 os.makedirs = lambda name, mode=0o777, exist_ok=False: _orig_os_makedirs(_remap_colab_kaggle_path(name), mode=mode, exist_ok=exist_ok)
 
+# Hook low-level os/os.path functions so genericpath (getsize, getmtime), pathlib, shutil, and C/Python libs see /content & /kaggle consistently
+_orig_os_stat = os.stat
+def _safe_os_stat(path, *args, **kwargs):
+    return _orig_os_stat(_remap_colab_kaggle_path(path), *args, **kwargs)
+os.stat = _safe_os_stat
+
+_orig_os_lstat = os.lstat
+def _safe_os_lstat(path, *args, **kwargs):
+    return _orig_os_lstat(_remap_colab_kaggle_path(path), *args, **kwargs)
+os.lstat = _safe_os_lstat
+
+_orig_os_remove = os.remove
+def _safe_os_remove(path, *args, **kwargs):
+    return _orig_os_remove(_remap_colab_kaggle_path(path), *args, **kwargs)
+os.remove = _safe_os_remove
+os.unlink = _safe_os_remove
+
+_orig_os_rmdir = os.rmdir
+def _safe_os_rmdir(path, *args, **kwargs):
+    return _orig_os_rmdir(_remap_colab_kaggle_path(path), *args, **kwargs)
+os.rmdir = _safe_os_rmdir
+
+_orig_os_rename = os.rename
+def _safe_os_rename(src, dst, *args, **kwargs):
+    return _orig_os_rename(_remap_colab_kaggle_path(src), _remap_colab_kaggle_path(dst), *args, **kwargs)
+os.rename = _safe_os_rename
+
+_orig_os_replace = os.replace
+def _safe_os_replace(src, dst, *args, **kwargs):
+    return _orig_os_replace(_remap_colab_kaggle_path(src), _remap_colab_kaggle_path(dst), *args, **kwargs)
+os.replace = _safe_os_replace
+
+_orig_os_scandir = os.scandir
+def _safe_os_scandir(path="."):
+    return _orig_os_scandir(_remap_colab_kaggle_path(path))
+os.scandir = _safe_os_scandir
+
+_orig_os_chmod = os.chmod
+def _safe_os_chmod(path, mode, *args, **kwargs):
+    return _orig_os_chmod(_remap_colab_kaggle_path(path), mode, *args, **kwargs)
+os.chmod = _safe_os_chmod
+
+_orig_os_utime = os.utime
+def _safe_os_utime(path, *args, **kwargs):
+    return _orig_os_utime(_remap_colab_kaggle_path(path), *args, **kwargs)
+os.utime = _safe_os_utime
+
+_orig_os_path_getsize = os.path.getsize
+os.path.getsize = lambda p: _orig_os_path_getsize(_remap_colab_kaggle_path(p))
+
+_orig_os_path_getmtime = os.path.getmtime
+os.path.getmtime = lambda p: _orig_os_path_getmtime(_remap_colab_kaggle_path(p))
+
+_orig_os_path_getctime = os.path.getctime
+os.path.getctime = lambda p: _orig_os_path_getctime(_remap_colab_kaggle_path(p))
+
+_NB_EXEC_TLS = threading.local()
+
+def _get_active_nb_sink():
+    return getattr(_NB_EXEC_TLS, "stream_callback", None), getattr(_NB_EXEC_TLS, "outputs", None)
+
+def _detect_mime_and_preview(filename, head_bytes=b""):
+    ext = os.path.splitext(str(filename or ""))[1].lower()
+    mime, _ = mimetypes.guess_type(str(filename or ""))
+    if ext == ".webp":
+        mime = "image/webp"
+    elif ext == ".svg":
+        mime = "image/svg+xml"
+    elif ext in (".mp4", ".m4v"):
+        mime = "video/mp4"
+    elif ext == ".webm":
+        mime = "video/webm"
+    elif ext == ".mov":
+        mime = "video/quicktime"
+    elif ext == ".mkv":
+        mime = "video/x-matroska"
+    elif ext == ".m4a":
+        mime = "audio/mp4"
+    elif ext == ".ogg":
+        mime = "audio/ogg"
+    elif ext == ".flac":
+        mime = "audio/flac"
+    elif ext == ".aac":
+        mime = "audio/aac"
+    elif ext == ".csv":
+        mime = "text/csv"
+    elif ext == ".tsv":
+        mime = "text/tab-separated-values"
+    elif ext == ".md":
+        mime = "text/markdown"
+    elif ext == ".ipynb":
+        mime = "application/x-ipynb+json"
+    elif ext in (".yaml", ".yml"):
+        mime = "text/yaml"
+    elif ext == ".toml":
+        mime = "application/toml"
+    elif ext == ".py":
+        mime = "text/x-python"
+    elif ext == ".log":
+        mime = "text/plain"
+    if not mime and head_bytes:
+        if head_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+            mime = "image/png"
+        elif head_bytes.startswith(b"\xff\xd8"):
+            mime = "image/jpeg"
+        elif head_bytes.startswith(b"GIF8"):
+            mime = "image/gif"
+        elif head_bytes.startswith(b"RIFF") and b"WEBP" in head_bytes[:16]:
+            mime = "image/webp"
+        elif head_bytes.startswith(b"RIFF") and b"WAVE" in head_bytes[:16]:
+            mime = "audio/wav"
+        elif head_bytes.startswith(b"%PDF"):
+            mime = "application/pdf"
+        elif head_bytes.startswith(b"\x1a\x45\xdf\xa3"):
+            mime = "video/webm"
+        elif b"ftyp" in head_bytes[:32]:
+            mime = "video/mp4"
+    mime = mime or "application/octet-stream"
+    if mime.startswith("image/"):
+        ptype = "image"
+    elif mime.startswith("video/"):
+        ptype = "video"
+    elif mime.startswith("audio/"):
+        ptype = "audio"
+    elif mime == "application/pdf":
+        ptype = "pdf"
+    elif mime in ("text/html", "application/xhtml+xml"):
+        ptype = "html"
+    elif mime in ("text/csv", "text/tab-separated-values"):
+        ptype = "csv"
+    elif mime == "application/json" or mime.endswith("+json"):
+        ptype = "json"
+    elif mime == "text/markdown":
+        ptype = "markdown"
+    elif mime.startswith("text/") or ext in (".py", ".js", ".ts", ".sh", ".json", ".yaml", ".yml", ".toml", ".xml", ".sql", ".css"):
+        ptype = "code"
+    else:
+        ptype = "binary"
+    return mime, ptype
+
+class _NotebookArtifactStore:
+    """Disk-backed LRU/TTL artifact store so large images/video/audio stream via HTTP Range without bloating RAM."""
+    def __init__(self, max_total_bytes=256 * 1024 * 1024, ttl_sec=7200):
+        self.root = os.path.join(os.path.expanduser("~"), ".notebook_artifacts")
+        _orig_os_makedirs(self.root, exist_ok=True)
+        self.max_total_bytes = max_total_bytes
+        self.ttl_sec = ttl_sec
+        self.lock = threading.Lock()
+        self.items = collections.OrderedDict()
+
+    def _evict_locked(self):
+        now = time.time()
+        expired = [aid for aid, m in self.items.items() if now - m["created_at"] > self.ttl_sec]
+        for aid in expired:
+            m = self.items.pop(aid, None)
+            if m:
+                try:
+                    _orig_os_remove(m["path"])
+                except OSError:
+                    pass
+        total = sum(m["size"] for m in self.items.values())
+        while total > self.max_total_bytes and self.items:
+            _, m = self.items.popitem(last=False)
+            total -= m["size"]
+            try:
+                _orig_os_remove(m["path"])
+            except OSError:
+                pass
+
+    def register_bytes(self, data: bytes, name: str, mime_override: str = None):
+        aid = uuid.uuid4().hex[:16]
+        safe_name = os.path.basename(name or "artifact.bin")
+        ext = os.path.splitext(safe_name)[1]
+        disk_path = os.path.join(self.root, f"{aid}{ext}")
+        with _orig_builtin_open(disk_path, "wb") as f:
+            f.write(data)
+        mime, ptype = _detect_mime_and_preview(safe_name, data[:64])
+        if mime_override:
+            mime = mime_override
+        meta = {
+            "id": aid,
+            "name": safe_name,
+            "path": disk_path,
+            "size": len(data),
+            "mime": mime,
+            "preview_type": ptype,
+            "url": f"/api/notebook/artifact/{aid}",
+            "download_url": f"/api/notebook/artifact/{aid}?download=1",
+            "created_at": time.time(),
+        }
+        with self.lock:
+            self.items[aid] = meta
+            self._evict_locked()
+        return {k: v for k, v in meta.items() if k != "path"}
+
+    def register_file(self, src_path: str, name: str = None, mime_override: str = None):
+        safe_name = os.path.basename(name or src_path)
+        with _orig_builtin_open(src_path, "rb") as rf:
+            head = rf.read(64)
+        aid = uuid.uuid4().hex[:16]
+        ext = os.path.splitext(safe_name)[1]
+        disk_path = os.path.join(self.root, f"{aid}{ext}")
+        with _orig_builtin_open(src_path, "rb") as rf, _orig_builtin_open(disk_path, "wb") as wf:
+            shutil.copyfileobj(rf, wf, length=65536)
+        size = _orig_os_path_getsize(disk_path)
+        mime, ptype = _detect_mime_and_preview(safe_name, head)
+        if mime_override:
+            mime = mime_override
+        meta = {
+            "id": aid,
+            "name": safe_name,
+            "path": disk_path,
+            "size": size,
+            "mime": mime,
+            "preview_type": ptype,
+            "url": f"/api/notebook/artifact/{aid}",
+            "download_url": f"/api/notebook/artifact/{aid}?download=1",
+            "created_at": time.time(),
+        }
+        with self.lock:
+            self.items[aid] = meta
+            self._evict_locked()
+        return {k: v for k, v in meta.items() if k != "path"}
+
+    def get(self, aid: str):
+        with self.lock:
+            m = self.items.get(aid)
+            if m and _orig_os_path_exists(m["path"]):
+                self.items.move_to_end(aid)
+                return dict(m)
+            return None
+
+_notebook_artifacts = _NotebookArtifactStore()
+
+class _NotebookProcessRegistry:
+    """Tracks background subprocesses spawned by notebook cells so none leak on ports like 8899."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.procs = {}
+
+    def register(self, proc, cmd, session_id="default"):
+        if not proc or not getattr(proc, "pid", None):
+            return
+        with self.lock:
+            self.procs[proc.pid] = {
+                "pid": proc.pid,
+                "proc": proc,
+                "cmd": cmd if isinstance(cmd, str) else " ".join(str(x) for x in cmd),
+                "session_id": session_id,
+                "started_at": time.time(),
+            }
+
+    def list_procs(self, session_id=None):
+        out = []
+        with self.lock:
+            dead = []
+            for pid, info in self.procs.items():
+                rc = info["proc"].poll()
+                if rc is not None:
+                    dead.append(pid)
+                    continue
+                if session_id and info["session_id"] != session_id:
+                    continue
+                out.append({
+                    "pid": pid,
+                    "cmd": info["cmd"][:200],
+                    "session_id": info["session_id"],
+                    "uptime_sec": round(time.time() - info["started_at"], 1),
+                })
+            for pid in dead:
+                self.procs.pop(pid, None)
+        return out
+
+    def kill_pid(self, pid: int):
+        with self.lock:
+            info = self.procs.pop(int(pid), None)
+        if not info:
+            return False
+        try:
+            pgid = os.getpgid(int(pid))
+            os.killpg(pgid, 15)
+            time.sleep(0.25)
+            if info["proc"].poll() is None:
+                os.killpg(pgid, 9)
+        except Exception:
+            try:
+                info["proc"].kill()
+            except Exception:
+                pass
+        return True
+
+    def kill_session(self, session_id="default"):
+        pids = [p["pid"] for p in self.list_procs(session_id=session_id)]
+        for pid in pids:
+            self.kill_pid(pid)
+        return len(pids)
+
+_notebook_procs = _NotebookProcessRegistry()
+
+def _encode_pcm_wav_bytes(samples, rate=22050):
+    import wave, struct
+    try:
+        import numpy as np
+        arr = np.asarray(samples, dtype=np.float32)
+        if arr.ndim > 1:
+            arr = arr.reshape(-1)
+        max_v = float(np.max(np.abs(arr))) if arr.size else 1.0
+        if max_v > 1.0:
+            arr = arr / max_v
+        pcm = (np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
+    except Exception:
+        vals = list(samples)
+        max_v = max((abs(float(x)) for x in vals), default=1.0) or 1.0
+        scale = 32767.0 / max(1.0, max_v)
+        pcm = b"".join(struct.pack("<h", max(-32767, min(32767, int(float(x) * scale)))) for x in vals)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(int(rate))
+        wf.writeframes(pcm)
+    return buf.getvalue()
+
+def _binary_to_image_bundle(raw: bytes, mime: str, name: str, width=None, height=None):
+    bundle = {"text/plain": f"<Image: {name} ({len(raw)} bytes)>"}
+    if len(raw) <= 65536 and mime in ("image/png", "image/jpeg", "image/gif", "image/webp"):
+        bundle[mime] = base64.b64encode(raw).decode("ascii")
+    else:
+        art = _notebook_artifacts.register_bytes(raw, name, mime_override=mime)
+        bundle["application/vnd.noir.image+json"] = {**art, "width": width, "height": height}
+    return bundle
+
+def _serialize_obj_to_mimebundle(obj):
+    if obj is None:
+        return None
+    if hasattr(obj, "_repr_mimebundle_"):
+        try:
+            res = obj._repr_mimebundle_()
+            if isinstance(res, tuple):
+                res = res[0]
+            if isinstance(res, dict) and res:
+                return res
+        except Exception:
+            pass
+    bundle = {}
+    if hasattr(obj, "_repr_html_"):
+        try:
+            h = obj._repr_html_()
+            if h is not None:
+                bundle["text/html"] = str(h)
+        except Exception:
+            pass
+    if hasattr(obj, "_repr_svg_"):
+        try:
+            s = obj._repr_svg_()
+            if s is not None:
+                bundle["image/svg+xml"] = str(s)
+        except Exception:
+            pass
+    if hasattr(obj, "_repr_png_"):
+        try:
+            p = obj._repr_png_()
+            if p:
+                raw = p if isinstance(p, (bytes, bytearray)) else base64.b64decode(p)
+                bundle.update(_binary_to_image_bundle(bytes(raw), "image/png", "output.png"))
+        except Exception:
+            pass
+    if hasattr(obj, "_repr_jpeg_"):
+        try:
+            j = obj._repr_jpeg_()
+            if j:
+                raw = j if isinstance(j, (bytes, bytearray)) else base64.b64decode(j)
+                bundle.update(_binary_to_image_bundle(bytes(raw), "image/jpeg", "output.jpg"))
+        except Exception:
+            pass
+    if hasattr(obj, "_repr_markdown_"):
+        try:
+            m = obj._repr_markdown_()
+            if m is not None:
+                bundle["text/markdown"] = str(m)
+        except Exception:
+            pass
+    if hasattr(obj, "_repr_latex_"):
+        try:
+            lx = obj._repr_latex_()
+            if lx is not None:
+                bundle["text/latex"] = str(lx)
+        except Exception:
+            pass
+    if hasattr(obj, "_repr_json_"):
+        try:
+            jn = obj._repr_json_()
+            if jn is not None:
+                bundle["application/json"] = jn
+        except Exception:
+            pass
+    # PIL.Image.Image support
+    if not bundle and hasattr(obj, "save") and hasattr(obj, "mode") and hasattr(obj, "size"):
+        try:
+            buf = io.BytesIO()
+            obj.save(buf, format="PNG")
+            bundle.update(_binary_to_image_bundle(buf.getvalue(), "image/png", "pil_image.png"))
+        except Exception:
+            pass
+    if "text/plain" not in bundle:
+        bundle["text/plain"] = repr(obj)
+    return bundle
+
+def _emit_notebook_display_bundle(bundle, display_id=None, update=False):
+    if not bundle:
+        return
+    cb, collector = _get_active_nb_sink()
+    evt = {"data": bundle}
+    if display_id:
+        evt["display_id"] = str(display_id)
+    if collector is not None:
+        if update and display_id:
+            replaced = False
+            for item in collector:
+                if item.get("display_id") == str(display_id):
+                    item["data"] = bundle
+                    replaced = True
+                    break
+            if not replaced:
+                collector.append(evt)
+        else:
+            collector.append(evt)
+    if cb:
+        try:
+            cb("update_display_data" if (update and display_id) else "display_data", evt)
+        except Exception:
+            pass
+
+def _fig_has_content(fig):
+    if fig is None:
+        return False
+    if getattr(fig, "texts", None) or getattr(fig, "images", None) or getattr(fig, "legends", None):
+        return True
+    for ax in getattr(fig, "axes", []):
+        if (
+            ax.lines or ax.patches or ax.collections or ax.images
+            or ax.texts or ax.tables or ax.containers
+            or ax.get_title() or ax.get_xlabel() or ax.get_ylabel()
+        ):
+            return True
+    return False
+
+def _capture_matplotlib_figures(close_after=True):
+    if "matplotlib.pyplot" not in sys.modules:
+        return
+    import matplotlib.pyplot as _plt
+    for fn in list(_plt.get_fignums()):
+        fig = _plt.figure(fn)
+        if not _fig_has_content(fig):
+            if close_after:
+                _plt.close(fig)
+            continue
+        buf = io.BytesIO()
+        fc = fig.get_facecolor()
+        dpi = getattr(fig, "dpi", 100) or 100
+        fig.savefig(buf, format="png", bbox_inches="tight", dpi=dpi, facecolor=fc, edgecolor="none")
+        raw = buf.getvalue()
+        if raw:
+            bundle = _binary_to_image_bundle(raw, "image/png", f"figure_{fn}.png")
+            _emit_notebook_display_bundle(bundle)
+        if close_after:
+            _plt.close(fig)
+
+def _install_matplotlib_hooks():
+    import warnings as _warnings
+    _warnings.filterwarnings("ignore", message=".*FigureCanvasAgg is non-interactive.*")
+    if "matplotlib.pyplot" not in sys.modules:
+        return
+    import matplotlib.pyplot as _plt
+    if getattr(_plt, "_noir_hooked", False):
+        return
+    _plt._noir_hooked = True
+    _orig_show = _plt.show
+    _orig_savefig = _plt.savefig
+
+    def _noir_plt_show(*args, **kwargs):
+        _capture_matplotlib_figures(close_after=True)
+
+    def _noir_plt_savefig(fname, *args, **kwargs):
+        fig = _plt.gcf()
+        if not _fig_has_content(fig):
+            sys.stderr.write(
+                f"[matplotlib warning] Current figure has no axes or artists (likely after plt.close()); "
+                f"refusing to write blank PNG to {fname}.\n"
+            )
+            return None
+        mapped = _remap_colab_kaggle_path(fname) if isinstance(fname, (str, bytes, os.PathLike)) else fname
+        return _orig_savefig(mapped, *args, **kwargs)
+
+    _plt.show = _noir_plt_show
+    _plt.savefig = _noir_plt_savefig
+
 def _init_colab_environment():
     """Configures environment variables, /content directories, sample datasets, and mocks google.colab & kaggle."""
     import types
@@ -7220,14 +7717,22 @@ def _init_colab_environment():
     drive.flush_and_unmount = lambda: print("Drive unmounted.")
 
     def files_download(filename):
-        print(f"[NOIR] File available for download: {filename}")
+        mapped = _remap_colab_kaggle_path(filename)
+        if not os.path.isfile(mapped):
+            raise FileNotFoundError(f"File not found: {filename}")
+        art = _notebook_artifacts.register_file(mapped, name=os.path.basename(mapped))
+        _emit_notebook_display_bundle({
+            "application/vnd.noir.file+json": art,
+            "text/plain": f"<FileDownload: {art['name']} ({art['size']} bytes)>",
+        })
+        print(f"[NOIR] Download ready: {art['name']} ({art['size']} bytes) -> {art['download_url']}")
     def files_upload():
         print("[NOIR] Ready for upload (use File Browser in left rail).")
         return {}
     files.download = files_download
     files.upload = files_upload
 
-    output.clear = lambda wait=False: None
+    output.clear = lambda wait=False: ipy_display.clear_output(wait=wait)
     output.eval_js = lambda code: None
     class SecretNotFoundError(KeyError):
         pass
@@ -7250,11 +7755,14 @@ def _init_colab_environment():
     def cv2_imshow(img):
         try:
             import cv2
-            out_p = os.path.expanduser("~/output_frame.jpg")
-            cv2.imwrite(out_p, img)
-            print(f"[cv2_imshow] Frame rendered ({img.shape[1]}x{img.shape[0]}) -> {out_p}")
-        except Exception:
-            print("[cv2_imshow] Frame rendered")
+            ok, enc = cv2.imencode(".png", img)
+            if ok:
+                raw = enc.tobytes()
+                bundle = _binary_to_image_bundle(raw, "image/png", "cv2_frame.png")
+                _emit_notebook_display_bundle(bundle)
+                return
+        except Exception as e:
+            print(f"[cv2_imshow error: {e}]")
     patches.cv2_imshow = cv2_imshow
 
     colab.drive = drive
@@ -7300,53 +7808,232 @@ def _init_colab_environment():
     kagglehub.competition_download = _kh_download
     sys.modules["kagglehub"] = kagglehub
 
-    # 8. Mock IPython & IPython.display
+    # 8. Real Jupyter-compatible IPython & IPython.display
     ipython = types.ModuleType("IPython")
     ipy_display = types.ModuleType("IPython.display")
-    class MockDisplayObj:
-        def __init__(self, *args, **kwargs):
-            self.args = args
+
+    class _BaseDisplayObj:
+        def __init__(self, data=None, url=None, filename=None, **kwargs):
+            self.data = data
+            self.url = url
+            self.filename = filename
             self.kwargs = kwargs
-            self.data = args[0] if args else ""
-        def _repr_html_(self): return str(self.data)
-        def __repr__(self): return f"<{self.__class__.__name__}>"
 
-    class Image(MockDisplayObj): pass
-    class HTML(MockDisplayObj): pass
-    class Audio(MockDisplayObj): pass
-    class Video(MockDisplayObj): pass
-    class Markdown(MockDisplayObj): pass
-    class Latex(MockDisplayObj): pass
-    class Math(MockDisplayObj): pass
-    class Javascript(MockDisplayObj): pass
+        def __repr__(self):
+            return f"<{self.__class__.__name__}>"
 
-    def mock_display(*args, **kwargs):
-        for a in args:
-            if hasattr(a, "data") and isinstance(a.data, str):
-                print(a.data)
-            elif not isinstance(a, MockDisplayObj):
-                print(repr(a))
+    class HTML(_BaseDisplayObj):
+        def _repr_html_(self):
+            if self.filename:
+                p = _remap_colab_kaggle_path(self.filename)
+                with open(p, "r", encoding="utf-8", errors="replace") as f:
+                    return f.read()
+            return str(self.data or "")
 
-    ipy_display.display = mock_display
-    ipy_display.clear_output = lambda wait=False: None
+    class Javascript(_BaseDisplayObj):
+        def _repr_html_(self):
+            code = str(self.data or "")
+            return f"<script>{code}</script>"
+
+    class IFrame(_BaseDisplayObj):
+        def __init__(self, src, width="100%", height="420", **kwargs):
+            super().__init__(data=src, **kwargs)
+            self.src = src
+            self.width = width
+            self.height = height
+
+        def _repr_html_(self):
+            import html as _html
+            return f'<iframe src="{_html.escape(str(self.src))}" width="{_html.escape(str(self.width))}" height="{_html.escape(str(self.height))}" style="border:1px solid #3c4043;border-radius:8px;width:100%;"></iframe>'
+
+    class Markdown(_BaseDisplayObj):
+        def _repr_markdown_(self):
+            if self.filename:
+                p = _remap_colab_kaggle_path(self.filename)
+                with open(p, "r", encoding="utf-8", errors="replace") as f:
+                    return f.read()
+            return str(self.data or "")
+
+    class Latex(_BaseDisplayObj):
+        def _repr_latex_(self):
+            return str(self.data or "")
+
+    class Math(Latex):
+        pass
+
+    class Code(_BaseDisplayObj):
+        def __init__(self, data=None, filename=None, language=None, **kwargs):
+            super().__init__(data=data, filename=filename, **kwargs)
+            self.language = language or "text"
+
+        def _repr_mimebundle_(self, include=None, exclude=None):
+            txt = str(self.data or "")
+            if self.filename:
+                with open(_remap_colab_kaggle_path(self.filename), "r", encoding="utf-8", errors="replace") as f:
+                    txt = f.read()
+            return {"text/plain": txt, "application/vnd.noir.code+json": {"code": txt, "language": self.language}}
+
+    class Pretty(_BaseDisplayObj):
+        def _repr_mimebundle_(self, include=None, exclude=None):
+            return {"text/plain": str(self.data or "")}
+
+    class JSON(_BaseDisplayObj):
+        def _repr_json_(self):
+            if isinstance(self.data, (str, bytes)):
+                return json.loads(self.data)
+            return self.data
+
+    class SVG(_BaseDisplayObj):
+        def _repr_svg_(self):
+            if self.filename:
+                with open(_remap_colab_kaggle_path(self.filename), "r", encoding="utf-8", errors="replace") as f:
+                    return f.read()
+            return str(self.data or "")
+
+    class Image(_BaseDisplayObj):
+        def __init__(self, data=None, url=None, filename=None, format=None, embed=None, width=None, height=None, **kwargs):
+            super().__init__(data=data, url=url, filename=filename, format=format, embed=embed, width=width, height=height, **kwargs)
+            self.format = (format or "").lower().lstrip(".")
+
+        def _repr_mimebundle_(self, include=None, exclude=None):
+            raw = None
+            mime = None
+            name = "image.png"
+            if self.filename:
+                p = _remap_colab_kaggle_path(self.filename)
+                if not os.path.isfile(p):
+                    raise FileNotFoundError(f"Image file not found: {self.filename}")
+                name = os.path.basename(p)
+                with open(p, "rb") as f:
+                    raw = f.read()
+                mime, _ = _detect_mime_and_preview(name, raw[:64])
+            elif self.data is not None:
+                if isinstance(self.data, (bytes, bytearray, memoryview)):
+                    raw = bytes(self.data)
+                elif isinstance(self.data, str):
+                    s = self.data.strip()
+                    if s.startswith("data:") and ";base64," in s:
+                        hdr, b64s = s.split(",", 1)
+                        mime = hdr.split(";")[0][5:]
+                        raw = base64.b64decode(b64s)
+                    elif os.path.isfile(_remap_colab_kaggle_path(s)):
+                        p = _remap_colab_kaggle_path(s)
+                        name = os.path.basename(p)
+                        with open(p, "rb") as f:
+                            raw = f.read()
+                    else:
+                        raw = s.encode("utf-8")
+                if raw is not None and not mime:
+                    if self.format:
+                        mime = "image/jpeg" if self.format in ("jpg", "jpeg") else f"image/{self.format}"
+                    else:
+                        mime, _ = _detect_mime_and_preview(name, raw[:64])
+            elif self.url:
+                return {"text/html": f'<img src="{self.url}" style="max-width:100%;height:auto;border-radius:6px;" />', "text/plain": f"<Image url={self.url}>"}
+
+            if raw is not None:
+                if mime == "image/svg+xml":
+                    return {"image/svg+xml": raw.decode("utf-8", errors="replace"), "text/plain": f"<SVG: {name}>"}
+                return _binary_to_image_bundle(raw, mime or "image/png", name, width=self.kwargs.get("width"), height=self.kwargs.get("height"))
+            return {"text/plain": "<Image>"}
+
+    class Audio(_BaseDisplayObj):
+        def __init__(self, data=None, filename=None, url=None, rate=None, autoplay=False, normalize=True, **kwargs):
+            super().__init__(data=data, url=url, filename=filename, rate=rate, autoplay=autoplay, normalize=normalize, **kwargs)
+            self.rate = rate
+            self.autoplay = autoplay
+
+        def _repr_mimebundle_(self, include=None, exclude=None):
+            if self.filename or (isinstance(self.data, str) and os.path.isfile(_remap_colab_kaggle_path(self.data))):
+                p = _remap_colab_kaggle_path(self.filename or self.data)
+                if not os.path.isfile(p):
+                    raise FileNotFoundError(f"Audio file not found: {self.filename or self.data}")
+                art = _notebook_artifacts.register_file(p, name=os.path.basename(p))
+                return {"application/vnd.noir.audio+json": {**art, "autoplay": bool(self.autoplay)}, "text/plain": f"<Audio: {art['name']}>"}
+            if self.url:
+                return {"application/vnd.noir.audio+json": {"url": self.url, "name": os.path.basename(self.url), "mime": "audio/mpeg", "autoplay": bool(self.autoplay)}, "text/plain": f"<Audio url={self.url}>"}
+            if self.data is not None:
+                if isinstance(self.data, (bytes, bytearray)):
+                    art = _notebook_artifacts.register_bytes(bytes(self.data), "audio.wav", "audio/wav")
+                    return {"application/vnd.noir.audio+json": {**art, "autoplay": bool(self.autoplay)}, "text/plain": "<Audio>"}
+                wav_bytes = _encode_pcm_wav_bytes(self.data, rate=int(self.rate or 22050))
+                art = _notebook_artifacts.register_bytes(wav_bytes, "audio.wav", "audio/wav")
+                return {"application/vnd.noir.audio+json": {**art, "autoplay": bool(self.autoplay)}, "text/plain": f"<Audio rate={self.rate or 22050}>"}
+            return {"text/plain": "<Audio>"}
+
+    class Video(_BaseDisplayObj):
+        def __init__(self, data=None, url=None, filename=None, embed=False, mimetype=None, width=None, height=None, **kwargs):
+            super().__init__(data=data, url=url, filename=filename, embed=embed, mimetype=mimetype, width=width, height=height, **kwargs)
+
+        def _repr_mimebundle_(self, include=None, exclude=None):
+            if self.filename or (isinstance(self.data, str) and os.path.isfile(_remap_colab_kaggle_path(self.data))):
+                p = _remap_colab_kaggle_path(self.filename or self.data)
+                if not os.path.isfile(p):
+                    raise FileNotFoundError(f"Video file not found: {self.filename or self.data}")
+                art = _notebook_artifacts.register_file(p, name=os.path.basename(p), mime_override=self.kwargs.get("mimetype"))
+                return {"application/vnd.noir.video+json": art, "text/plain": f"<Video: {art['name']}>"}
+            if isinstance(self.data, (bytes, bytearray)):
+                art = _notebook_artifacts.register_bytes(bytes(self.data), "video.mp4", self.kwargs.get("mimetype") or "video/mp4")
+                return {"application/vnd.noir.video+json": art, "text/plain": "<Video>"}
+            if self.url:
+                return {"application/vnd.noir.video+json": {"url": self.url, "name": os.path.basename(self.url), "mime": self.kwargs.get("mimetype") or "video/mp4"}, "text/plain": f"<Video url={self.url}>"}
+            return {"text/plain": "<Video>"}
+
+    class FileLink(_BaseDisplayObj):
+        def __init__(self, path, result_html_prefix="", result_html_suffix="", **kwargs):
+            super().__init__(data=path, filename=path, **kwargs)
+
+        def _repr_mimebundle_(self, include=None, exclude=None):
+            p = _remap_colab_kaggle_path(self.filename)
+            if os.path.isfile(p):
+                art = _notebook_artifacts.register_file(p, name=os.path.basename(p))
+                return {"application/vnd.noir.file+json": art, "text/plain": f"<FileLink: {art['name']}>"}
+            return {"text/plain": str(self.filename)}
+
+    def real_display(*objs, **kwargs):
+        display_id = kwargs.get("display_id")
+        is_update = bool(kwargs.get("update", False))
+        for obj in objs:
+            if obj is None:
+                continue
+            bundle = _serialize_obj_to_mimebundle(obj)
+            _emit_notebook_display_bundle(bundle, display_id=display_id, update=is_update)
+        return None
+
+    def real_clear_output(wait=False):
+        cb, collector = _get_active_nb_sink()
+        if collector is not None and not wait:
+            collector.clear()
+        if cb:
+            try:
+                cb("clear_output", {"wait": bool(wait)})
+            except Exception:
+                pass
+
+    ipy_display.display = real_display
+    ipy_display.update_display = lambda obj, **kw: real_display(obj, update=True, **kw)
+    ipy_display.clear_output = real_clear_output
     ipy_display.Image = Image
     ipy_display.HTML = HTML
     ipy_display.Audio = Audio
     ipy_display.Video = Video
+    ipy_display.SVG = SVG
     ipy_display.Markdown = Markdown
     ipy_display.Latex = Latex
     ipy_display.Math = Math
     ipy_display.Javascript = Javascript
-    ipy_display.JSON = MockDisplayObj
-    ipy_display.FileLink = MockDisplayObj
+    ipy_display.IFrame = IFrame
+    ipy_display.JSON = JSON
+    ipy_display.Code = Code
+    ipy_display.Pretty = Pretty
+    ipy_display.FileLink = FileLink
 
     ipython.display = ipy_display
     ipython.get_ipython = lambda: None
     ipython.version_info = (8, 24, 0)
     ipython.__version__ = "8.24.0"
-    if "IPython" not in sys.modules:
-        sys.modules["IPython"] = ipython
-        sys.modules["IPython.display"] = ipy_display
+    sys.modules["IPython"] = ipython
+    sys.modules["IPython.display"] = ipy_display
     os.environ["MPLBACKEND"] = "Agg"
 
 _init_colab_environment()
@@ -7669,7 +8356,13 @@ class ColabSubprocessProxy:
                         return self.returncode
                 return MockPopen(intercepted)
         try:
-            return self._orig_Popen(*popenargs, **kwargs)
+            nb_sid = getattr(_NB_EXEC_TLS, "session_id", None)
+            if nb_sid and "start_new_session" not in kwargs:
+                kwargs["start_new_session"] = True
+            proc = self._orig_Popen(*popenargs, **kwargs)
+            if nb_sid:
+                _notebook_procs.register(proc, popenargs[0] if popenargs else "", session_id=nb_sid)
+            return proc
         except PermissionError as pe:
             target = popenargs[0] if popenargs else ""
             if isinstance(target, (list, tuple)) and target:
@@ -8067,39 +8760,57 @@ class NotebookKernelSession:
             error_info = None
 
             py_code = "\n".join(cleaned_py).strip()
+            outputs_list = []
+            _NB_EXEC_TLS.stream_callback = stream_callback
+            _NB_EXEC_TLS.outputs = outputs_list
+            _NB_EXEC_TLS.session_id = self.session_id
+
+            def _snapshot_ws():
+                snap = {}
+                ws_root = os.path.join(os.path.expanduser("~"), "content")
+                if not _orig_os_path_exists(ws_root):
+                    return snap
+                skip_dirs = {".git", "__pycache__", ".ipynb_checkpoints", "drive", "sample_data"}
+                for root_d, dirs, files in _orig_os_walk(ws_root):
+                    dirs[:] = [d for d in dirs if d not in skip_dirs and not d.startswith(".")]
+                    for fn in files:
+                        if fn.startswith("."):
+                            continue
+                        fp = os.path.join(root_d, fn)
+                        try:
+                            st = _orig_os_stat(fp)
+                            rel = os.path.relpath(fp, ws_root).replace("\\", "/")
+                            snap[rel] = (st.st_size, getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9)))
+                        except OSError:
+                            pass
+                return snap
+
+            before_files = _snapshot_ws()
             if py_code:
                 try:
+                    _install_matplotlib_hooks()
                     parsed = ast.parse(py_code)
                     if parsed.body and isinstance(parsed.body[-1], ast.Expr):
                         last_expr = parsed.body.pop()
                         if parsed.body:
                             exec(compile(parsed, "<notebook-cell>", "exec"), self.namespace)
+                            _install_matplotlib_hooks()
                         eval_val = eval(compile(ast.Expression(body=last_expr.value), "<notebook-cell>", "eval"), self.namespace)
+                        _install_matplotlib_hooks()
                         if eval_val is not None:
-                            result_repr = repr(eval_val)
-                            if stream_callback:
-                                stream_callback("result", result_repr)
+                            bundle = _serialize_obj_to_mimebundle(eval_val)
+                            rich_keys = [k for k in bundle.keys() if k != "text/plain"] if bundle else []
+                            if rich_keys:
+                                _emit_notebook_display_bundle(bundle)
+                            else:
+                                result_repr = bundle.get("text/plain", repr(eval_val)) if bundle else repr(eval_val)
+                                if stream_callback:
+                                    stream_callback("result", result_repr)
                     else:
                         exec(compile(parsed, "<notebook-cell>", "exec"), self.namespace)
+                        _install_matplotlib_hooks()
 
-                    if "matplotlib.pyplot" in sys.modules:
-                        try:
-                            import matplotlib.pyplot as _plt
-                            fig_nums = _plt.get_fignums()
-                            if fig_nums:
-                                for fn in fig_nums:
-                                    fig = _plt.figure(fn)
-                                    buf = io.BytesIO()
-                                    fig.savefig(buf, format="png", bbox_inches="tight", dpi=100)
-                                    buf.seek(0)
-                                    b64 = base64.b64encode(buf.read()).decode("utf-8")
-                                    _plt.close(fig)
-                                    img_tag = f'<img src="data:image/png;base64,{b64}" style="max-width:100%; height:auto; border-radius:6px; margin:8px 0; background:#ffffff; padding:4px; display:block;" />'
-                                    result_repr = (result_repr + "\n" + img_tag) if result_repr else img_tag
-                                    if stream_callback:
-                                        stream_callback("result", result_repr)
-                        except Exception:
-                            pass
+                    _capture_matplotlib_figures(close_after=True)
                 except Exception as e:
                     status = "error"
                     tb_lines = traceback.format_exc().splitlines()
@@ -8111,6 +8822,9 @@ class NotebookKernelSession:
                     if stream_callback:
                         stream_callback("error", error_info)
                 finally:
+                    _NB_EXEC_TLS.stream_callback = None
+                    _NB_EXEC_TLS.outputs = None
+                    _NB_EXEC_TLS.session_id = None
                     sys.stdout = old_stdout
                     sys.stderr = old_stderr
                     try:
@@ -8119,11 +8833,33 @@ class NotebookKernelSession:
                     except Exception:
                         pass
             else:
+                _NB_EXEC_TLS.stream_callback = None
+                _NB_EXEC_TLS.outputs = None
+                _NB_EXEC_TLS.session_id = None
                 sys.stdout = old_stdout
                 sys.stderr = old_stderr
                 try:
                     self.cwd = _remap_colab_kaggle_path(_orig_os_getcwd())
                     _orig_os_chdir(old_proc_cwd)
+                except Exception:
+                    pass
+
+            after_files = _snapshot_ws()
+            generated_files = []
+            ws_root = os.path.join(os.path.expanduser("~"), "content")
+            for rel, meta_tup in sorted(after_files.items()):
+                if before_files.get(rel) != meta_tup:
+                    fp = os.path.join(ws_root, rel)
+                    try:
+                        art = _notebook_artifacts.register_file(fp, name=os.path.basename(rel))
+                        art["relpath"] = rel
+                        art["path"] = f"/content/{rel}"
+                        generated_files.append(art)
+                    except Exception:
+                        pass
+            if generated_files and stream_callback:
+                try:
+                    stream_callback("generated_files", generated_files)
                 except Exception:
                     pass
 
@@ -8137,12 +8873,15 @@ class NotebookKernelSession:
                 "stdout": final_stdout,
                 "stderr": stderr_stream.getvalue(),
                 "result": result_repr,
+                "outputs": outputs_list,
+                "generated_files": generated_files,
                 "error": error_info,
                 "latency_ms": round(latency_ms, 2)
             }
 
     def reset(self):
         with self.lock:
+            _notebook_procs.kill_session(self.session_id)
             self.namespace = _build_default_notebook_namespace()
             self.execution_count = 0
             self.is_busy = False
@@ -8519,12 +9258,19 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             self.handle_squares_logs(parsed)
         elif path in ["/noir_og.jpg", "/colab_og_cover.jpg"]:
             self.handle_og_image(path)
-        elif path in ["/v1/notebook/session", "/notebook/session"]:
+        elif path.startswith("/api/notebook/proxy/") or path.startswith("/v1/notebook/proxy/"):
+            self.handle_notebook_port_proxy(parsed)
+        elif path in ["/v1/notebook/session", "/notebook/session", "/api/notebook/session"]:
             self.handle_notebook_session_get(parsed)
-        elif path in ["/v1/notebook/files", "/notebook/files"]:
+        elif path in ["/v1/notebook/files", "/notebook/files", "/api/notebook/files"]:
             self.handle_notebook_files_get(parsed)
-        elif path in ["/v1/notebook/download", "/notebook/download"]:
-            self.handle_notebook_download_get(parsed)
+        elif path in ["/v1/notebook/download", "/notebook/download", "/api/notebook/file", "/v1/notebook/file"]:
+            self.handle_notebook_file_get(parsed)
+        elif path.startswith("/api/notebook/artifact/") or path.startswith("/v1/notebook/artifact/"):
+            aid = path.rsplit("/", 1)[-1]
+            self.handle_notebook_artifact_get(aid, parsed)
+        elif path in ["/api/notebook/processes", "/v1/notebook/processes"]:
+            self.handle_notebook_processes_get(parsed)
         elif path in ["/docs", "/docs.html"]:
             self.handle_docs_html()
         elif path in ["/maker", "/maker.md"]:
@@ -8635,7 +9381,9 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         if self._maybe_proxy_nikolinus():
             return
         parsed = urllib.parse.urlparse(self.path)
-        if parsed.path.startswith("/v1/storage/uploads/") or parsed.path.startswith("/uploads/"):
+        if parsed.path.startswith("/api/notebook/proxy/") or parsed.path.startswith("/v1/notebook/proxy/"):
+            self.handle_notebook_port_proxy(parsed)
+        elif parsed.path.startswith("/v1/storage/uploads/") or parsed.path.startswith("/uploads/"):
             self._dispatch_multipart_write(parsed.path, method="PUT")
         elif parsed.path.startswith("/v1/storage/objects/"):
             raw_key = parsed.path[len("/v1/storage/objects/"):]
@@ -8654,7 +9402,14 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path.rstrip("/")
-        if parsed.path.startswith("/v1/storage/objects/"):
+        if path.startswith("/api/notebook/proxy/") or path.startswith("/v1/notebook/proxy/"):
+            self.handle_notebook_port_proxy(parsed)
+        elif path in ["/api/notebook/file", "/v1/notebook/file"]:
+            self.handle_notebook_file_delete(parsed)
+        elif path.startswith("/api/notebook/processes/") or path.startswith("/v1/notebook/processes/"):
+            pid_str = path.rsplit("/", 1)[-1]
+            self.handle_notebook_process_delete(pid_str)
+        elif parsed.path.startswith("/v1/storage/objects/"):
             raw_key = parsed.path[len("/v1/storage/objects/"):]
             self.handle_storage_delete_object(raw_key)
         elif parsed.path.startswith("/media/"):
@@ -8718,12 +9473,18 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             self.handle_gridlock_create_room()
         elif path.startswith("/v1/monopoly/rooms/") or path.startswith("/monopoly/rooms/") or path.startswith("/v1/game/rooms/") or path.startswith("/game/rooms/"):
             self.handle_gridlock_post(path)
-        elif path in ["/v1/notebook/execute", "/notebook/execute"]:
+        elif path.startswith("/api/notebook/proxy/") or path.startswith("/v1/notebook/proxy/"):
+            self.handle_notebook_port_proxy(parsed)
+        elif path in ["/v1/notebook/execute", "/notebook/execute", "/api/notebook/execute"]:
             self.handle_notebook_execute_post()
-        elif path in ["/v1/notebook/reset", "/notebook/reset", "/v1/notebook/restart"]:
+        elif path in ["/v1/notebook/reset", "/notebook/reset", "/v1/notebook/restart", "/api/notebook/reset"]:
             self.handle_notebook_reset_post()
-        elif path in ["/v1/notebook/upload", "/notebook/upload"]:
+        elif path in ["/v1/notebook/upload", "/notebook/upload", "/api/notebook/upload"]:
             self.handle_notebook_upload_post()
+        elif path in ["/api/notebook/mkdir", "/v1/notebook/mkdir"]:
+            self.handle_notebook_mkdir_post()
+        elif path in ["/api/notebook/rename", "/v1/notebook/rename"]:
+            self.handle_notebook_rename_post()
         elif path in ["/v1/qwen/experiment/trigger", "/qwen/experiment/trigger", "/v1/war_room/step", "/war_room/step"]:
             self.handle_qwen_experiment_trigger()
         elif path in ["/api/internal/exec", "/v1/internal/exec"]:
@@ -12141,138 +12902,366 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
         _notebook_kernel_mgr.reset_session(session_id)
         self._send_json_response({"status": "reset_ok", "session_id": session_id})
 
+    def _resolve_nb_workspace_path(self, raw_path: str):
+        """Resolves /content/..., /kaggle/..., or relative workspace paths safely using realpath."""
+        home = os.path.expanduser("~")
+        content_root = _orig_os_path_exists(os.path.join(home, "content")) and os.path.realpath(os.path.join(home, "content")) or os.path.realpath(os.path.join(home, "content"))
+        _orig_os_makedirs(content_root, exist_ok=True)
+        kaggle_root = os.path.realpath(os.path.join(home, "kaggle"))
+
+        p = urllib.parse.unquote(str(raw_path or "/content")).replace("\\", "/").strip()
+        if p == "" or p == "." or p == "/content":
+            return content_root, "/content", ""
+        if p.startswith("/content/"):
+            rel = p[len("/content/"):].lstrip("/")
+            cand = os.path.realpath(os.path.join(content_root, rel))
+            if cand == content_root or cand.startswith(content_root + os.sep):
+                rel_clean = os.path.relpath(cand, content_root).replace("\\", "/")
+                if rel_clean == ".":
+                    rel_clean = ""
+                return cand, ("/content/" + rel_clean if rel_clean else "/content"), rel_clean
+            return None, None, None
+        if p == "/kaggle" or p.startswith("/kaggle/"):
+            rel = p[len("/kaggle"):].lstrip("/")
+            cand = os.path.realpath(os.path.join(kaggle_root, rel))
+            if cand == kaggle_root or cand.startswith(kaggle_root + os.sep):
+                rel_clean = os.path.relpath(cand, kaggle_root).replace("\\", "/")
+                return cand, ("/kaggle/" + rel_clean if rel_clean != "." else "/kaggle"), rel_clean
+            return None, None, None
+        # Treat relative path as relative to /content
+        if not p.startswith("/"):
+            cand = os.path.realpath(os.path.join(content_root, p))
+            if cand == content_root or cand.startswith(content_root + os.sep):
+                rel_clean = os.path.relpath(cand, content_root).replace("\\", "/")
+                if rel_clean == ".":
+                    rel_clean = ""
+                return cand, ("/content/" + rel_clean if rel_clean else "/content"), rel_clean
+        return None, None, None
+
     def handle_notebook_files_get(self, parsed):
         qs = urllib.parse.parse_qs(parsed.query)
         req_path = qs.get("path", ["/content"])[0]
-        home = os.path.expanduser("~")
-        content_root = os.path.join(home, "content")
-        os.makedirs(content_root, exist_ok=True)
-        kaggle_root = os.path.join(home, "kaggle")
-
-        # Normalize and sandbox strictly to /content or /kaggle
-        if req_path.startswith("/content"):
-            rel = req_path[len("/content"):].lstrip("/")
-            target = os.path.normpath(os.path.join(content_root, rel))
-        elif req_path.startswith("/kaggle"):
-            rel = req_path[len("/kaggle"):].lstrip("/")
-            target = os.path.normpath(os.path.join(kaggle_root, rel))
-        else:
-            target = content_root
-            req_path = "/content"
-
-        if not (target.startswith(content_root) or target.startswith(kaggle_root)):
-            target = content_root
-            req_path = "/content"
-
-        if not os.path.exists(target) or not os.path.isdir(target):
-            self._send_json_response({"error": "Directory not found", "path": req_path, "entries": []}, status=404)
+        target, display_path, _ = self._resolve_nb_workspace_path(req_path)
+        if not target:
+            self._send_json_response({"error": "Access denied", "path": req_path, "entries": []}, status=403)
+            return
+        if not _orig_os_path_exists(target) or not _orig_os_path_isdir(target):
+            self._send_json_response({"error": "Directory not found", "path": display_path, "entries": []}, status=404)
             return
 
         entries = []
         try:
-            for item in sorted(os.listdir(target)):
+            for item in sorted(_orig_os_listdir(target), key=lambda x: (not _orig_os_path_isdir(os.path.join(target, x)), x.lower())):
                 if item.startswith("."):
                     continue
                 full = os.path.join(target, item)
-                is_dir = os.path.isdir(full)
-                size = None if is_dir else os.path.getsize(full)
+                is_dir = _orig_os_path_isdir(full)
+                st = _orig_os_stat(full)
+                size = None if is_dir else st.st_size
+                mtime = round(st.st_mtime, 3)
+                item_path = f"{display_path.rstrip('/')}/{item}"
+                relpath = item_path[len("/content/"):] if item_path.startswith("/content/") else item_path.lstrip("/")
+                if is_dir:
+                    mime, ptype = "inode/directory", "dir"
+                else:
+                    try:
+                        with _orig_builtin_open(full, "rb") as hf:
+                            head = hf.read(64)
+                    except Exception:
+                        head = b""
+                    mime, ptype = _detect_mime_and_preview(item, head)
                 entries.append({
                     "name": item,
+                    "relpath": relpath,
+                    "path": item_path,
                     "is_dir": is_dir,
                     "size": size,
-                    "path": f"{req_path.rstrip('/')}/{item}"
+                    "mtime": mtime,
+                    "mime": mime,
+                    "preview_type": ptype,
+                    "url": None if is_dir else f"/api/notebook/file?path={urllib.parse.quote(item_path)}",
+                    "download_url": None if is_dir else f"/api/notebook/file?path={urllib.parse.quote(item_path)}&download=1",
                 })
         except Exception as e:
             self._send_json_response({"error": str(e), "entries": []}, status=500)
             return
 
         self._send_json_response({
-            "path": req_path,
-            "entries": entries
+            "path": display_path,
+            "entries": entries,
         })
 
-    def handle_notebook_upload_post(self):
+    def _stream_file_with_range(self, disk_path: str, filename: str, mime: str, as_download: bool = False, cache_header: str = "no-cache"):
+        file_size = _orig_os_path_getsize(disk_path)
+        range_hdr = self.headers.get("Range") or self.headers.get("range")
+        start, end = 0, file_size - 1
+        status_code = 200
+
+        if range_hdr and file_size > 0 and range_hdr.startswith("bytes="):
+            spec = range_hdr[6:].split(",")[0].strip()
+            if "-" in spec:
+                s_part, e_part = spec.split("-", 1)
+                if s_part == "" and e_part.isdigit():
+                    suffix = int(e_part)
+                    start = max(0, file_size - suffix)
+                    end = file_size - 1
+                    status_code = 206
+                elif s_part.isdigit():
+                    start = int(s_part)
+                    end = int(e_part) if e_part.isdigit() else file_size - 1
+                    end = min(end, file_size - 1)
+                    if start > end or start >= file_size:
+                        self.send_response(416)
+                        self._send_cors_headers()
+                        self.send_header("Content-Range", f"bytes */{file_size}")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    status_code = 206
+
+        send_len = (end - start + 1) if file_size > 0 else 0
+        self.send_response(status_code)
+        self._send_cors_headers()
+        self.send_header("Content-Type", mime or "application/octet-stream")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", cache_header)
+        disp = "attachment" if as_download else "inline"
+        self.send_header("Content-Disposition", f'{disp}; filename="{filename}"')
+        if status_code == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+        self.send_header("Content-Length", str(send_len))
+        self.end_headers()
+
+        if self.command == "HEAD" or send_len == 0:
+            return
         try:
-            content_length = int(self.headers.get('Content-Length', 0))
-            payload = json.loads(self.rfile.read(content_length).decode('utf-8')) if content_length > 0 else {}
+            with _orig_builtin_open(disk_path, "rb") as f:
+                f.seek(start)
+                rem = send_len
+                while rem > 0:
+                    chunk = f.read(min(65536, rem))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    rem -= len(chunk)
+        except Exception:
+            pass
+
+    def handle_notebook_file_get(self, parsed):
+        qs = urllib.parse.parse_qs(parsed.query)
+        req_path = qs.get("path", [""])[0]
+        as_download = qs.get("download", ["0"])[0] in ("1", "true", "yes")
+        if not req_path:
+            self._send_json_response({"error": "Missing path parameter"}, status=400)
+            return
+        target, _, _ = self._resolve_nb_workspace_path(req_path)
+        if not target:
+            self._send_json_response({"error": "Access denied"}, status=403)
+            return
+        if not _orig_os_path_exists(target) or _orig_os_path_isdir(target):
+            self._send_json_response({"error": "File not found"}, status=404)
+            return
+        filename = os.path.basename(target)
+        try:
+            with _orig_builtin_open(target, "rb") as hf:
+                head = hf.read(64)
+        except Exception:
+            head = b""
+        mime, _ = _detect_mime_and_preview(filename, head)
+        self._stream_file_with_range(target, filename, mime, as_download=as_download, cache_header="no-store")
+
+    def handle_notebook_artifact_get(self, aid: str, parsed):
+        qs = urllib.parse.parse_qs(parsed.query)
+        as_download = qs.get("download", ["0"])[0] in ("1", "true", "yes")
+        meta = _notebook_artifacts.get(aid)
+        if not meta:
+            self._send_json_response({"error": "Artifact not found or expired"}, status=404)
+            return
+        self._stream_file_with_range(meta["path"], meta["name"], meta["mime"], as_download=as_download, cache_header="public, max-age=3600, immutable")
+
+    def handle_notebook_upload_post(self):
+        ctype = self.headers.get("Content-Type", "")
+        content_length = int(self.headers.get("Content-Length", 0) or 0)
+        if "multipart/form-data" in ctype.lower():
+            try:
+                raw_body = self.rfile.read(content_length) if content_length > 0 else b""
+                boundary = ""
+                for part in ctype.split(";"):
+                    part = part.strip()
+                    if part.startswith("boundary="):
+                        boundary = part[9:].strip('"')
+                if not boundary:
+                    self._send_json_response({"error": "Missing multipart boundary"}, status=400)
+                    return
+                b_bytes = ("--" + boundary).encode("utf-8")
+                segments = raw_body.split(b_bytes)
+                dest_dir = "/content"
+                uploaded = []
+                file_items = []
+                for seg in segments:
+                    if not seg or seg in (b"--", b"--\r\n") or b"\r\n\r\n" not in seg:
+                        continue
+                    hdr_raw, val = seg.split(b"\r\n\r\n", 1)
+                    if val.endswith(b"\r\n"):
+                        val = val[:-2]
+                    hdr_str = hdr_raw.decode("utf-8", errors="replace")
+                    m_name = re.search(r'name="([^"]+)"', hdr_str)
+                    m_fn = re.search(r'filename="([^"]*)"', hdr_str)
+                    if m_fn and m_fn.group(1):
+                        file_items.append((os.path.basename(m_fn.group(1)), val))
+                    elif m_name and m_name.group(1) == "path":
+                        dest_dir = val.decode("utf-8", errors="replace").strip() or "/content"
+                target_dir, disp_dir, _ = self._resolve_nb_workspace_path(dest_dir)
+                if not target_dir:
+                    self._send_json_response({"error": "Invalid destination path"}, status=403)
+                    return
+                _orig_os_makedirs(target_dir, exist_ok=True)
+                for fn, fdata in file_items:
+                    if not fn or ".." in fn or "/" in fn:
+                        continue
+                    dp = os.path.join(target_dir, fn)
+                    with _orig_builtin_open(dp, "wb") as wf:
+                        wf.write(fdata)
+                    uploaded.append({"name": fn, "path": f"{disp_dir.rstrip('/')}/{fn}", "size": len(fdata)})
+                self._send_json_response({"status": "ok", "uploaded": uploaded, "size": sum(u["size"] for u in uploaded)})
+                return
+            except Exception as e:
+                self._send_json_response({"error": f"Multipart upload failed: {e}"}, status=500)
+                return
+
+        try:
+            payload = json.loads(self.rfile.read(content_length).decode("utf-8")) if content_length > 0 else {}
         except Exception as e:
             self._send_json_response({"error": f"Invalid payload: {e}"}, status=400)
             return
 
-        filename = payload.get("filename", "").strip()
+        filename = os.path.basename(payload.get("filename", "").strip())
         data_b64 = payload.get("data", "")
-        dest_dir = payload.get("path", "/content").strip()
-
+        dest_dir = payload.get("path", "/content").strip() or "/content"
         if not filename or ".." in filename or "/" in filename:
             self._send_json_response({"error": "Invalid filename"}, status=400)
             return
-
-        home = os.path.expanduser("~")
-        content_root = os.path.join(home, "content")
-        target_dir = os.path.normpath(os.path.join(content_root, dest_dir.replace("/content", "").lstrip("/")))
-        if not target_dir.startswith(content_root):
-            target_dir = content_root
-
-        os.makedirs(target_dir, exist_ok=True)
+        target_dir, disp_dir, _ = self._resolve_nb_workspace_path(dest_dir)
+        if not target_dir:
+            self._send_json_response({"error": "Access denied"}, status=403)
+            return
+        _orig_os_makedirs(target_dir, exist_ok=True)
         dest_path = os.path.join(target_dir, filename)
-
         try:
             raw_data = base64.b64decode(data_b64)
-            with open(dest_path, "wb") as f:
+            with _orig_builtin_open(dest_path, "wb") as f:
                 f.write(raw_data)
-            self._send_json_response({"status": "ok", "path": f"/content/{filename}", "size": len(raw_data)})
+            self._send_json_response({"status": "ok", "path": f"{disp_dir.rstrip('/')}/{filename}", "size": len(raw_data)})
         except Exception as e:
             self._send_json_response({"error": f"Write failed: {e}"}, status=500)
 
-    def handle_notebook_download_get(self, parsed):
+    def handle_notebook_mkdir_post(self):
+        try:
+            cl = int(self.headers.get("Content-Length", 0) or 0)
+            payload = json.loads(self.rfile.read(cl).decode("utf-8")) if cl > 0 else {}
+        except Exception as e:
+            self._send_json_response({"error": f"Invalid JSON: {e}"}, status=400)
+            return
+        target, disp, _ = self._resolve_nb_workspace_path(payload.get("path", ""))
+        if not target:
+            self._send_json_response({"error": "Invalid path"}, status=403)
+            return
+        try:
+            _orig_os_makedirs(target, exist_ok=True)
+            self._send_json_response({"status": "ok", "path": disp})
+        except Exception as e:
+            self._send_json_response({"error": str(e)}, status=500)
+
+    def handle_notebook_rename_post(self):
+        try:
+            cl = int(self.headers.get("Content-Length", 0) or 0)
+            payload = json.loads(self.rfile.read(cl).decode("utf-8")) if cl > 0 else {}
+        except Exception as e:
+            self._send_json_response({"error": f"Invalid JSON: {e}"}, status=400)
+            return
+        src_p, _, _ = self._resolve_nb_workspace_path(payload.get("old_path", ""))
+        dst_p, dst_disp, _ = self._resolve_nb_workspace_path(payload.get("new_path", ""))
+        if not src_p or not dst_p:
+            self._send_json_response({"error": "Invalid path"}, status=403)
+            return
+        if not _orig_os_path_exists(src_p):
+            self._send_json_response({"error": "Source not found"}, status=404)
+            return
+        try:
+            _orig_os_makedirs(os.path.dirname(dst_p), exist_ok=True)
+            _orig_os_rename(src_p, dst_p)
+            self._send_json_response({"status": "ok", "path": dst_disp})
+        except Exception as e:
+            self._send_json_response({"error": str(e)}, status=500)
+
+    def handle_notebook_file_delete(self, parsed):
         qs = urllib.parse.parse_qs(parsed.query)
         req_path = qs.get("path", [""])[0]
-        if not req_path:
-            self._send_json_response({"error": "Missing path parameter"}, status=400)
+        target, disp, _ = self._resolve_nb_workspace_path(req_path)
+        if not target or disp in ("/content", "/kaggle"):
+            self._send_json_response({"error": "Invalid or protected path"}, status=403)
             return
-
-        home = os.path.expanduser("~")
-        content_root = os.path.join(home, "content")
-        kaggle_root = os.path.join(home, "kaggle")
-
-        # Sanitize and sandbox path strictly to /content or /kaggle
-        if req_path.startswith("/content"):
-            rel = req_path[len("/content"):].lstrip("/")
-            target = os.path.normpath(os.path.join(content_root, rel))
-        elif req_path.startswith("/kaggle"):
-            rel = req_path[len("/kaggle"):].lstrip("/")
-            target = os.path.normpath(os.path.join(kaggle_root, rel))
-        else:
-            self._send_json_response({"error": "Access denied"}, status=403)
+        if not _orig_os_path_exists(target):
+            self._send_json_response({"error": "Not found"}, status=404)
             return
-
-        if not (target.startswith(content_root) or target.startswith(kaggle_root)):
-            self._send_json_response({"error": "Access denied"}, status=403)
-            return
-
-        if not os.path.exists(target) or os.path.isdir(target):
-            self._send_json_response({"error": "File not found"}, status=404)
-            return
-
-        filename = os.path.basename(target)
-        file_size = os.path.getsize(target)
-
-        self.send_response(200)
-        self._send_cors_headers()
-        self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
-        self.send_header("Content-Length", str(file_size))
-        self.end_headers()
-
         try:
-            with open(target, "rb") as f:
-                while True:
-                    chunk = f.read(65536)
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
-        except Exception:
-            pass
+            if _orig_os_path_isdir(target):
+                shutil.rmtree(target)
+            else:
+                _orig_os_remove(target)
+            self._send_json_response({"status": "deleted", "path": disp})
+        except Exception as e:
+            self._send_json_response({"error": str(e)}, status=500)
+
+    def handle_notebook_processes_get(self, parsed):
+        qs = urllib.parse.parse_qs(parsed.query)
+        sid = qs.get("session_id", [None])[0]
+        self._send_json_response({"processes": _notebook_procs.list_procs(session_id=sid)})
+
+    def handle_notebook_process_delete(self, pid_str: str):
+        if not str(pid_str).isdigit():
+            self._send_json_response({"error": "Invalid PID"}, status=400)
+            return
+        ok = _notebook_procs.kill_pid(int(pid_str))
+        self._send_json_response({"status": "killed" if ok else "not_found", "pid": int(pid_str)}, status=200 if ok else 404)
+
+    def handle_notebook_port_proxy(self, parsed):
+        prefix = "/api/notebook/proxy/" if parsed.path.startswith("/api/notebook/proxy/") else "/v1/notebook/proxy/"
+        rest = parsed.path[len(prefix):]
+        parts = rest.split("/", 1)
+        if not parts[0].isdigit():
+            self._send_json_response({"error": "Invalid proxy port"}, status=400)
+            return
+        port = int(parts[0])
+        if port < 1024 or port in (4001, 4002, 4003, 4004, 5432, 6081, 6379, 8080, 8095):
+            self._send_json_response({"error": f"Port {port} is reserved"}, status=403)
+            return
+        sub_path = "/" + (parts[1] if len(parts) > 1 else "")
+        if parsed.query:
+            sub_path += "?" + parsed.query
+        cl = int(self.headers.get("Content-Length", 0) or 0)
+        body = self.rfile.read(cl) if cl > 0 else None
+        import http.client as _hc
+        conn = _hc.HTTPConnection("127.0.0.1", port, timeout=15)
+        try:
+            fwd_hdrs = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "connection", "content-length")}
+            conn.request(self.command, sub_path, body=body, headers=fwd_hdrs)
+            resp = conn.getresponse()
+            data = resp.read()
+            self.send_response(resp.status)
+            self._send_cors_headers()
+            for k, v in resp.getheaders():
+                if k.lower() in ("transfer-encoding", "connection", "content-length") or k.lower().startswith("access-control-"):
+                    continue
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(data)
+        except Exception as e:
+            self._send_json_response({"error": f"Upstream 127.0.0.1:{port} unreachable: {e}"}, status=502)
+        finally:
+            conn.close()
 
     def handle_maker_md(self):
         """Serves the AI-native agent connection directive maker.md"""
@@ -14888,9 +15877,15 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                 import sqlite3 as _sq
                 _con = _sq.connect(os.path.expanduser("~/frostbite/data/frostbite.db"), timeout=1.0)
                 _r = _con.execute("SELECT run_date, status, events_24h, bundle_sha12 FROM nightly_runs ORDER BY run_id DESC LIMIT 1").fetchone()
-                _con.close()
                 if _r: h["last_nightly_run"] = {"run_date": _r[0], "status": _r[1], "events_24h": _r[2], "bundle_sha12": _r[3]}
+                _vs = _con.execute("SELECT stage, api_retired, last_psi FROM vision_state WHERE id=1").fetchone()
+                if _vs: h["vision_state"] = {"stage": _vs[0], "api_retired": bool(_vs[1]), "psi": _vs[2]}
+                _con.close()
             except Exception: pass
+            try:
+                with open(os.path.expanduser("~/frostbite/run/next_quiet_hour.json"), "r") as _qf:
+                    h["next_quiet_hour"] = json.load(_qf).get("next_quiet_hour", 3)
+            except Exception: h["next_quiet_hour"] = 3
             self._fb_send(200, h, {"X-Frostbite-Engine": str(h.get("engine", "cpp-uds-v1")), "X-Frostbite-Fallback": "0"})
         except Exception as e:
             self._fb_send(200, {"status": "error", "error": str(e)})

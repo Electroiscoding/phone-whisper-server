@@ -909,6 +909,25 @@
       align-items: center;
       gap: 6px;
     }
+    .nb-rich-block { margin: 8px 0; border: 1px solid var(--colab-border-subtle); border-radius: 8px; background: rgba(255,255,255,0.02); overflow: hidden; }
+    .nb-rich-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; background: rgba(255,255,255,0.04); border-bottom: 1px solid var(--colab-border-subtle); font-size: 11px; color: var(--colab-text-secondary); }
+    .nb-rich-actions { display: flex; align-items: center; gap: 6px; }
+    .nb-mini-btn { background: rgba(255,255,255,0.06); color: var(--colab-text-primary); border: 1px solid var(--colab-border-subtle); border-radius: 4px; padding: 2px 8px; font-size: 11px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
+    .nb-mini-btn:hover { background: rgba(255,255,255,0.12); }
+    .nb-iframe { width: 100%; min-height: 80px; border: 0; background: #ffffff; display: block; }
+    .nb-gen-strip { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--colab-border-subtle); border-radius: 8px; background: rgba(138,180,248,0.05); }
+    .nb-gen-header { font-size: 11px; font-weight: 600; color: var(--colab-blue); margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+    .nb-gen-list { display: flex; flex-wrap: wrap; gap: 8px; }
+    .nb-gen-card { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--colab-border-subtle); border-radius: 6px; background: var(--colab-surface); font-size: 12px; max-width: 100%; }
+    .nb-gen-thumb { width: 34px; height: 34px; object-fit: cover; border-radius: 4px; flex-shrink: 0; }
+    .nb-remote-notice { margin-top: 6px; padding: 6px 10px; border-radius: 6px; background: rgba(251,188,4,0.1); border: 1px solid rgba(251,188,4,0.35); color: #fdd663; font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .nb-modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.78); z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .nb-modal-card { width: min(960px, 96vw); max-height: 90vh; background: #1f2023; border: 1px solid var(--colab-border); border-radius: 10px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 16px 48px rgba(0,0,0,0.6); }
+    .nb-modal-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--colab-border-subtle); gap: 8px; }
+    .nb-modal-body { padding: 14px; overflow: auto; flex: 1; }
+    .nb-csv-table { width: 100%; border-collapse: collapse; font-size: 12px; font-family: var(--colab-code-font); }
+    .nb-csv-table th, .nb-csv-table td { border: 1px solid var(--colab-border-subtle); padding: 4px 8px; text-align: left; white-space: nowrap; }
+    .nb-csv-table th { background: rgba(255,255,255,0.06); position: sticky; top: 0; }
 
     .live-stream-badge {
       display: inline-flex;
@@ -1947,9 +1966,12 @@
 
           ${cell.output ? `
             <div class="cell-output-area">
-              ${cell.output.stdout ? `<div class="output-stdout">${escapeHtml(cell.output.stdout)}</div>` : ''}
-              ${cell.output.stderr ? `<div class="output-stderr"><div class="output-stderr-header"><span class="material-symbols-outlined" style="font-size:14px;">warning</span>Warning / Stderr</div><div>${escapeHtml(cell.output.stderr)}</div></div>` : ''}
-              ${cell.output.result ? `<div class="output-result">${(typeof cell.output.result === "string" && (cell.output.result.startsWith("<img") || cell.output.result.includes("<img src=\"data:image/") || cell.output.result.startsWith("<div") || cell.output.result.startsWith("<svg") || cell.output.result.startsWith("<table"))) ? cell.output.result : escapeHtml(cell.output.result)}</div>` : ''}
+              ${cell.output.stdout ? `<div class="output-stdout">${escapeHtml(applyCarriageReturns(cell.output.stdout))}</div>` : ''}
+              ${cell.output.stderr ? `<div class="output-stderr"><div class="output-stderr-header"><span class="material-symbols-outlined" style="font-size:14px;">warning</span>Warning / Stderr</div><div class="output-stderr-content">${escapeHtml(cell.output.stderr)}</div></div>` : ''}
+              <div class="output-rich-list">${renderRichOutputsHtml(cell.output.outputs || [])}</div>
+              ${cell.output.result ? `<div class="output-result">${escapeHtml(cell.output.result)}</div>` : ''}
+              ${renderGeneratedFilesHtml(cell.output.generated_files || [])}
+              ${renderRemoteUrlNoticeHtml((cell.output.stdout || '') + '\n' + (cell.output.stderr || ''))}
               ${cell.output.error ? `<div class="output-error"><div class="output-error-header"><span class="material-symbols-outlined" style="font-size:14px;">error</span>Error Traceback</div><div>${escapeHtml(formatTraceback(cell.output.error))}</div></div>` : ''}
               <div class="output-time">
                 <span class="material-symbols-outlined" style="font-size: 13px;">schedule</span>
@@ -1981,6 +2003,7 @@
           });
         }
       });
+      hydrateSandboxedIframes(container);
     }
 
     function formatTraceback(err) {
@@ -2158,7 +2181,10 @@
             <div class="output-stderr-header"><span class="material-symbols-outlined" style="font-size:14px;">warning</span>Warning / Stderr</div>
             <div class="output-stderr-content"></div>
           </div>
+          <div class="output-rich-list"></div>
           <div class="output-result" style="display:none;"></div>
+          <div class="output-gen-files"></div>
+          <div class="output-remote-notice"></div>
           <div class="output-error" style="display:none;">
             <div class="output-error-header"><span class="material-symbols-outlined" style="font-size:14px;">error</span>Error Traceback</div>
             <div class="output-error-content"></div>
@@ -2173,8 +2199,11 @@
         errorEl = outputArea.querySelector(".output-error");
         timeEl = outputArea.querySelector(".output-time");
       }
+      const richListEl = outputArea ? outputArea.querySelector(".output-rich-list") : null;
+      const genFilesEl = outputArea ? outputArea.querySelector(".output-gen-files") : null;
+      const remoteNoticeEl = outputArea ? outputArea.querySelector(".output-remote-notice") : null;
 
-      cell.output = { stdout: "", stderr: "", result: null, error: null };
+      cell.output = { stdout: "", stderr: "", result: null, outputs: [], generated_files: [], error: null };
       const t0 = performance.now();
       const baseTitle = document.getElementById("notebookTitle")?.value || "Untitled0.ipynb";
 
@@ -2253,9 +2282,10 @@
                 cell.output.stdout += event.text;
                 if (stdoutEl) {
                   stdoutEl.style.display = "block";
-                  stdoutEl.textContent = cell.output.stdout;
+                  stdoutEl.textContent = applyCarriageReturns(cell.output.stdout);
                   outputArea.scrollTop = outputArea.scrollHeight;
                 }
+                if (remoteNoticeEl) remoteNoticeEl.innerHTML = renderRemoteUrlNoticeHtml(cell.output.stdout + "\n" + (cell.output.stderr || ""));
                 if (bannerSub) bannerSub.textContent = `Streaming stdout (${cell.output.stdout.length} chars)...`;
               } else if (event.type === "stderr") {
                 cell.output.stderr = (cell.output.stderr || "") + event.text;
@@ -2270,15 +2300,40 @@
                   content.textContent = cell.output.stderr;
                   outputArea.scrollTop = outputArea.scrollHeight;
                 }
+                if (remoteNoticeEl) remoteNoticeEl.innerHTML = renderRemoteUrlNoticeHtml((cell.output.stdout || "") + "\n" + cell.output.stderr);
+              } else if (event.type === "display_data" || event.type === "update_display_data" || event.type === "execute_result") {
+                const payload = event.data || {};
+                if (event.type === "update_display_data" && payload.display_id) {
+                  const idx = cell.output.outputs.findIndex(o => o.display_id === payload.display_id);
+                  if (idx >= 0) cell.output.outputs[idx] = payload;
+                  else cell.output.outputs.push(payload);
+                } else {
+                  cell.output.outputs.push(payload);
+                }
+                if (richListEl) {
+                  richListEl.innerHTML = renderRichOutputsHtml(cell.output.outputs);
+                  hydrateSandboxedIframes(richListEl);
+                }
+              } else if (event.type === "clear_output") {
+                const wait = !!(event.data && event.data.wait);
+                if (!wait) {
+                  cell.output.stdout = "";
+                  cell.output.stderr = "";
+                  cell.output.result = null;
+                  cell.output.outputs = [];
+                  if (stdoutEl) { stdoutEl.style.display = "none"; stdoutEl.textContent = ""; }
+                  if (stderrEl) { stderrEl.style.display = "none"; }
+                  if (resultEl) { resultEl.style.display = "none"; resultEl.textContent = ""; }
+                  if (richListEl) richListEl.innerHTML = "";
+                }
+              } else if (event.type === "generated_files") {
+                cell.output.generated_files = Array.isArray(event.data) ? event.data : [];
+                if (genFilesEl) genFilesEl.innerHTML = renderGeneratedFilesHtml(cell.output.generated_files);
               } else if (event.type === "result") {
                 cell.output.result = event.result;
                 if (resultEl) {
                   resultEl.style.display = "block";
-                  if (typeof event.result === "string" && (event.result.startsWith("<img") || event.result.includes("<img src=\"data:image/") || event.result.startsWith("<div") || event.result.startsWith("<svg") || event.result.startsWith("<table"))) {
-                    resultEl.innerHTML = event.result;
-                  } else {
-                    resultEl.textContent = event.result;
-                  }
+                  resultEl.textContent = event.result;
                   outputArea.scrollTop = outputArea.scrollHeight;
                 }
               } else if (event.type === "error") {
@@ -2297,7 +2352,15 @@
                 if (d.stdout) cell.output.stdout = d.stdout;
                 if (d.stderr) cell.output.stderr = d.stderr;
                 if (d.result) cell.output.result = d.result;
+                if (Array.isArray(d.outputs)) cell.output.outputs = d.outputs;
+                if (Array.isArray(d.generated_files)) cell.output.generated_files = d.generated_files;
                 if (d.error) cell.output.error = d.error;
+                if (richListEl) {
+                  richListEl.innerHTML = renderRichOutputsHtml(cell.output.outputs);
+                  hydrateSandboxedIframes(richListEl);
+                }
+                if (genFilesEl) genFilesEl.innerHTML = renderGeneratedFilesHtml(cell.output.generated_files);
+                if (remoteNoticeEl) remoteNoticeEl.innerHTML = renderRemoteUrlNoticeHtml((cell.output.stdout || "") + "\n" + (cell.output.stderr || ""));
 
                 if (cellEl) {
                   const countEl = cellEl.querySelector(".exec-count");
@@ -2310,6 +2373,9 @@
                     <span>Executed in ${cell.latencyMs}ms on Phone CPU (Linux arm64)</span>
                     <span class="stream-badge-done">PHONE NATIVE</span>
                   `;
+                }
+                if (typeof currentDrawerTab !== "undefined" && currentDrawerTab === "files") {
+                  renderFiles(document.getElementById("drawerBody"));
                 }
               }
             }
@@ -3161,26 +3227,293 @@ sys.modules['kaggle_secrets'].UserSecretsClient = _MockKaggleSecrets
       }
     }
 
-    async function renderFiles(container) {
-      container.innerHTML = `
-        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; padding-bottom:8px; border-bottom:1px solid var(--colab-border-subtle);">
-          <div style="display:flex; gap:6px;">
-            <button class="icon-btn" title="Upload to session storage" onclick="triggerSessionUpload()" style="padding:4px; font-size:16px;">
-              <span class="material-symbols-outlined" style="font-size:18px;">upload_file</span>
-            </button>
-            <button class="icon-btn" title="Refresh" onclick="renderFiles(document.getElementById('drawerBody'))" style="padding:4px; font-size:16px;">
-              <span class="material-symbols-outlined" style="font-size:18px;">refresh</span>
-            </button>
-            <button class="icon-btn" title="Mount Drive" onclick="mountColabDrive()" style="padding:4px; font-size:16px;">
-              <span class="material-symbols-outlined" style="font-size:18px;">add_to_drive</span>
-            </button>
+    function nbHumanSize(sz) {
+      if (sz == null) return "";
+      if (sz >= 1048576) return (sz / 1048576).toFixed(2) + " MB";
+      if (sz >= 1024) return (sz / 1024).toFixed(1) + " KB";
+      return sz + " B";
+    }
+
+    function applyCarriageReturns(txt) {
+      return String(txt || "").split("\n").map(line => {
+        const parts = line.split("\r");
+        return parts[parts.length - 1];
+      }).join("\n");
+    }
+
+    function renderRemoteUrlNoticeHtml(text) {
+      const m = String(text || "").match(/https?:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0):(\d+)([^\s"'<>]*)/i);
+      if (!m) return "";
+      const port = m[1];
+      const sub = m[2] || "/";
+      const proxyUrl = `${API_BASE}/api/notebook/proxy/${port}${sub.startsWith("/") ? sub : "/" + sub}`;
+      return `<div class="nb-remote-notice">
+        <span>Code executed on remote Phone CPU — <code>127.0.0.1:${port}</code> is local to the phone, not your browser.</span>
+        <a class="nb-mini-btn" href="${escapeHtml(proxyUrl)}" target="_blank" rel="noopener">Open via Phone Proxy</a>
+      </div>`;
+    }
+
+    function _nbFullUrl(u) {
+      if (!u) return "";
+      if (u.startsWith("http://") || u.startsWith("https://") || u.startsWith("data:") || u.startsWith("blob:")) return u;
+      return `${API_BASE}${u.startsWith("/") ? u : "/" + u}`;
+    }
+
+    function renderRichOutputsHtml(outputs) {
+      if (!Array.isArray(outputs) || outputs.length === 0) return "";
+      return outputs.map((evt, idx) => {
+        const b = (evt && evt.data) ? evt.data : {};
+        if (b["application/vnd.noir.image+json"]) {
+          const im = b["application/vnd.noir.image+json"];
+          const u = _nbFullUrl(im.url);
+          const dl = _nbFullUrl(im.download_url || im.url);
+          return `<div class="nb-rich-block">
+            <div class="nb-rich-toolbar"><span>${escapeHtml(im.name || "image.png")} (${nbHumanSize(im.size)})</span>
+              <div class="nb-rich-actions">
+                <button class="nb-mini-btn" onclick="openImageLightbox('${escapeHtml(u)}','${escapeHtml(im.name || "image.png")}')">Zoom</button>
+                <a class="nb-mini-btn" href="${escapeHtml(dl)}" download="${escapeHtml(im.name || "image.png")}">Download</a>
+              </div>
+            </div>
+            <img src="${escapeHtml(u)}" onclick="openImageLightbox('${escapeHtml(u)}','${escapeHtml(im.name || "image.png")}')" style="max-width:100%;height:auto;display:block;cursor:zoom-in;margin:0 auto;" />
+          </div>`;
+        }
+        for (const imgMime of ["image/png", "image/jpeg", "image/gif", "image/webp"]) {
+          if (b[imgMime]) {
+            const src = b[imgMime].startsWith("data:") ? b[imgMime] : `data:${imgMime};base64,${b[imgMime]}`;
+            const ext = imgMime.split("/")[1] === "jpeg" ? "jpg" : imgMime.split("/")[1];
+            return `<div class="nb-rich-block">
+              <div class="nb-rich-toolbar"><span>${imgMime}</span>
+                <div class="nb-rich-actions">
+                  <button class="nb-mini-btn" onclick="openImageLightbox('${src}','output.${ext}')">Zoom</button>
+                  <a class="nb-mini-btn" href="${src}" download="output.${ext}">Download</a>
+                </div>
+              </div>
+              <img src="${src}" onclick="openImageLightbox('${src}','output.${ext}')" style="max-width:100%;height:auto;display:block;cursor:zoom-in;margin:0 auto;" />
+            </div>`;
+          }
+        }
+        if (b["image/svg+xml"]) {
+          const svg = String(b["image/svg+xml"]);
+          const dataUri = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+          return `<div class="nb-rich-block">
+            <div class="nb-rich-toolbar"><span>image/svg+xml</span>
+              <div class="nb-rich-actions">
+                <a class="nb-mini-btn" href="${dataUri}" download="output.svg">Download SVG</a>
+              </div>
+            </div>
+            <div style="padding:10px;background:#ffffff;overflow:auto;">${svg}</div>
+          </div>`;
+        }
+        if (b["application/vnd.noir.video+json"]) {
+          const v = b["application/vnd.noir.video+json"];
+          const u = _nbFullUrl(v.url);
+          const dl = _nbFullUrl(v.download_url || v.url);
+          return `<div class="nb-rich-block">
+            <div class="nb-rich-toolbar"><span>Video: ${escapeHtml(v.name || "video.mp4")} ${v.size ? "(" + nbHumanSize(v.size) + ")" : ""}</span>
+              <div class="nb-rich-actions"><a class="nb-mini-btn" href="${escapeHtml(dl)}" download="${escapeHtml(v.name || "video.mp4")}">Download</a></div>
+            </div>
+            <video controls preload="metadata" playsinline style="width:100%;max-height:420px;display:block;background:#000;" src="${escapeHtml(u)}"></video>
+          </div>`;
+        }
+        if (b["application/vnd.noir.audio+json"]) {
+          const a = b["application/vnd.noir.audio+json"];
+          const u = _nbFullUrl(a.url);
+          const dl = _nbFullUrl(a.download_url || a.url);
+          return `<div class="nb-rich-block">
+            <div class="nb-rich-toolbar"><span>Audio: ${escapeHtml(a.name || "audio.wav")} ${a.size ? "(" + nbHumanSize(a.size) + ")" : ""}</span>
+              <div class="nb-rich-actions"><a class="nb-mini-btn" href="${escapeHtml(dl)}" download="${escapeHtml(a.name || "audio.wav")}">Download</a></div>
+            </div>
+            <div style="padding:10px;"><audio controls preload="metadata" ${a.autoplay ? "autoplay" : ""} style="width:100%;" src="${escapeHtml(u)}"></audio></div>
+          </div>`;
+        }
+        if (b["application/vnd.noir.file+json"]) {
+          const f = b["application/vnd.noir.file+json"];
+          const u = _nbFullUrl(f.url);
+          const dl = _nbFullUrl(f.download_url || f.url);
+          return `<div class="nb-rich-block">
+            <div class="nb-rich-toolbar">
+              <span>${escapeHtml(f.name)} • ${escapeHtml(f.mime || "application/octet-stream")} • ${nbHumanSize(f.size)}</span>
+              <div class="nb-rich-actions">
+                <button class="nb-mini-btn" onclick="openFilePreviewModal('${escapeHtml(u)}','${escapeHtml(f.name)}','${escapeHtml(f.mime || "")}','${escapeHtml(f.preview_type || "binary")}',${Number(f.size || 0)})">Preview</button>
+                <a class="nb-mini-btn" href="${escapeHtml(dl)}" download="${escapeHtml(f.name)}">Download</a>
+              </div>
+            </div>
+          </div>`;
+        }
+        if (b["text/html"]) {
+          const rawHtml = String(b["text/html"]);
+          const wrapped = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:8px;font-family:system-ui,-apple-system,sans-serif;color:#111;background:#fff;}img{max-width:100%;height:auto;}table{border-collapse:collapse;font-size:12px;}th,td{border:1px solid #ddd;padding:4px 8px;}</style></head><body>${rawHtml}<script>setTimeout(()=>{try{parent.postMessage({noirFrameHeight:document.documentElement.scrollHeight},"*");}catch(e){}},60);<\/script></body></html>`;
+          const encoded = btoa(unescape(encodeURIComponent(wrapped)));
+          const htmlDl = "data:text/html;charset=utf-8," + encodeURIComponent(rawHtml);
+          return `<div class="nb-rich-block">
+            <div class="nb-rich-toolbar"><span>HTML Output</span>
+              <div class="nb-rich-actions">
+                <a class="nb-mini-btn" href="${htmlDl}" download="output_${idx}.html">Download HTML</a>
+              </div>
+            </div>
+            <iframe class="nb-iframe" sandbox="allow-scripts allow-downloads" data-srcdoc-b64="${encoded}"></iframe>
+          </div>`;
+        }
+        if (b["text/markdown"]) {
+          return `<div class="nb-rich-block" style="padding:10px;line-height:1.5;">${renderSimpleMarkdown(String(b["text/markdown"]))}</div>`;
+        }
+        if (b["text/latex"]) {
+          return `<div class="nb-rich-block" style="padding:10px;font-family:var(--colab-code-font);color:#a8c7fa;">${escapeHtml(String(b["text/latex"]))}</div>`;
+        }
+        if (b["application/json"] !== undefined) {
+          const jStr = typeof b["application/json"] === "string" ? b["application/json"] : JSON.stringify(b["application/json"], null, 2);
+          return `<div class="nb-rich-block"><div class="nb-rich-toolbar"><span>JSON</span></div><pre style="margin:0;padding:10px;overflow:auto;font-size:12px;">${escapeHtml(jStr)}</pre></div>`;
+        }
+        if (b["application/vnd.noir.code+json"]) {
+          const c = b["application/vnd.noir.code+json"];
+          return `<div class="nb-rich-block"><div class="nb-rich-toolbar"><span>${escapeHtml(c.language || "code")}</span></div><pre style="margin:0;padding:10px;overflow:auto;font-size:12px;">${escapeHtml(c.code || "")}</pre></div>`;
+        }
+        if (b["text/plain"]) {
+          return `<div class="output-result">${escapeHtml(String(b["text/plain"]))}</div>`;
+        }
+        return "";
+      }).join("");
+    }
+
+    function hydrateSandboxedIframes(rootEl) {
+      if (!rootEl) return;
+      rootEl.querySelectorAll("iframe[data-srcdoc-b64]").forEach(fr => {
+        if (fr.dataset.hydrated) return;
+        fr.dataset.hydrated = "1";
+        try {
+          const htmlStr = decodeURIComponent(escape(atob(fr.dataset.srcdocB64)));
+          fr.srcdoc = htmlStr;
+          fr.onload = () => {
+            try {
+              fr.style.height = Math.min(620, Math.max(90, fr.contentWindow.document.documentElement.scrollHeight + 16)) + "px";
+            } catch (_) {
+              fr.style.height = "260px";
+            }
+          };
+        } catch (_) {}
+      });
+    }
+
+    function renderSimpleMarkdown(md) {
+      return escapeHtml(md)
+        .replace(/^### (.*)$/gm, "<h4>$1</h4>")
+        .replace(/^## (.*)$/gm, "<h3>$1</h3>")
+        .replace(/^# (.*)$/gm, "<h2>$1</h2>")
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/`([^`]+)`/g, "<code style='background:rgba(255,255,255,0.08);padding:1px 4px;border-radius:3px;'>$1</code>")
+        .replace(/\n/g, "<br>");
+    }
+
+    function renderGeneratedFilesHtml(files) {
+      if (!Array.isArray(files) || files.length === 0) return "";
+      return `<div class="nb-gen-strip">
+        <div class="nb-gen-header"><span class="material-symbols-outlined" style="font-size:15px;">folder_special</span>Generated / Updated Files (${files.length})</div>
+        <div class="nb-gen-list">
+          ${files.map(f => {
+            const u = _nbFullUrl(f.url);
+            const dl = _nbFullUrl(f.download_url || f.url);
+            const thumb = f.preview_type === "image" ? `<img class="nb-gen-thumb" src="${escapeHtml(u)}" />` : `<span class="material-symbols-outlined" style="font-size:20px;color:var(--colab-blue);">description</span>`;
+            return `<div class="nb-gen-card">
+              ${thumb}
+              <div style="min-width:0;">
+                <div style="font-family:var(--colab-code-font);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px;" title="${escapeHtml(f.relpath || f.name)}">${escapeHtml(f.name)}</div>
+                <div style="font-size:11px;color:var(--colab-text-tertiary);">${nbHumanSize(f.size)} • ${escapeHtml(f.mime || "")}</div>
+              </div>
+              <button class="nb-mini-btn" onclick="openFilePreviewModal('${escapeHtml(u)}','${escapeHtml(f.name)}','${escapeHtml(f.mime || "")}','${escapeHtml(f.preview_type || "binary")}',${Number(f.size || 0)})">Preview</button>
+              <a class="nb-mini-btn" href="${escapeHtml(dl)}" download="${escapeHtml(f.name)}">Download</a>
+            </div>`;
+          }).join("")}
+        </div>
+      </div>`;
+    }
+
+    function openImageLightbox(src, title) {
+      openFilePreviewModal(src, title || "Image", "image/png", "image", 0);
+    }
+
+    async function openFilePreviewModal(url, name, mime, previewType, size) {
+      const existing = document.getElementById("nbPreviewModal");
+      if (existing) existing.remove();
+      const modal = document.createElement("div");
+      modal.id = "nbPreviewModal";
+      modal.className = "nb-modal-backdrop";
+      const dlUrl = url.includes("?") ? (url.includes("download=") ? url : url + "&download=1") : (url.startsWith("data:") ? url : url + "?download=1");
+      modal.innerHTML = `<div class="nb-modal-card" onclick="event.stopPropagation()">
+        <div class="nb-modal-head">
+          <div style="font-family:var(--colab-code-font);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(name)} <span style="color:var(--colab-text-tertiary);font-size:11px;">${escapeHtml(mime || "")} ${size ? "• " + nbHumanSize(size) : ""}</span></div>
+          <div class="nb-rich-actions">
+            <a class="nb-mini-btn" href="${escapeHtml(dlUrl)}" download="${escapeHtml(name)}">Download</a>
+            <button class="nb-mini-btn" onclick="document.getElementById('nbPreviewModal')?.remove()">Close</button>
           </div>
-          <span style="font-size:11px; color:var(--colab-text-secondary); font-family:var(--colab-code-font);">/content</span>
+        </div>
+        <div class="nb-modal-body" id="nbModalBody">Loading preview...</div>
+      </div>`;
+      modal.onclick = () => modal.remove();
+      document.body.appendChild(modal);
+      const bodyEl = document.getElementById("nbModalBody");
+
+      if (previewType === "image") {
+        bodyEl.innerHTML = `<img src="${escapeHtml(url)}" style="max-width:100%;max-height:74vh;display:block;margin:0 auto;border-radius:6px;" />`;
+      } else if (previewType === "video") {
+        bodyEl.innerHTML = `<video controls autoplay preload="metadata" playsinline style="width:100%;max-height:74vh;background:#000;" src="${escapeHtml(url)}"></video>`;
+      } else if (previewType === "audio") {
+        bodyEl.innerHTML = `<audio controls autoplay preload="metadata" style="width:100%;" src="${escapeHtml(url)}"></audio>`;
+      } else if (previewType === "pdf") {
+        bodyEl.innerHTML = `<iframe src="${escapeHtml(url)}" style="width:100%;height:72vh;border:0;background:#fff;"></iframe>`;
+      } else if (previewType === "html" || previewType === "csv" || previewType === "json" || previewType === "markdown" || previewType === "code") {
+        try {
+          const res = await fetch(url);
+          const txt = await res.text();
+          if (previewType === "html") {
+            const ifr = document.createElement("iframe");
+            ifr.className = "nb-iframe";
+            ifr.sandbox = "allow-scripts allow-downloads";
+            ifr.style.height = "68vh";
+            ifr.srcdoc = txt;
+            bodyEl.innerHTML = "";
+            bodyEl.appendChild(ifr);
+          } else if (previewType === "csv") {
+            const rows = txt.trim().split(/\r?\n/).slice(0, 200).map(r => r.split(name.endsWith(".tsv") ? "\t" : ","));
+            const head = rows[0] || [];
+            const bodyRows = rows.slice(1);
+            bodyEl.innerHTML = `<div style="overflow:auto;max-height:70vh;"><table class="nb-csv-table"><thead><tr>${head.map(h => `<th>${escapeHtml(h)}</th>`).join("")}</tr></thead><tbody>${bodyRows.map(r => `<tr>${r.map(c => `<td>${escapeHtml(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+          } else if (previewType === "markdown") {
+            bodyEl.innerHTML = `<div style="line-height:1.55;">${renderSimpleMarkdown(txt)}</div>`;
+          } else {
+            bodyEl.innerHTML = `<pre style="margin:0;white-space:pre-wrap;font-size:12px;font-family:var(--colab-code-font);">${escapeHtml(txt.slice(0, 200000))}</pre>`;
+          }
+        } catch (e) {
+          bodyEl.innerHTML = `<div style="color:#f28b82;">Preview failed: ${escapeHtml(String(e))}</div>`;
+        }
+      } else {
+        bodyEl.innerHTML = `<div style="padding:20px;text-align:center;">
+          <div style="margin-bottom:10px;">Binary file: <strong>${escapeHtml(name)}</strong> (${escapeHtml(mime || "application/octet-stream")}, ${nbHumanSize(size)})</div>
+          <a class="nb-mini-btn" href="${escapeHtml(dlUrl)}" download="${escapeHtml(name)}">Download File</a>
+        </div>`;
+      }
+    }
+
+    let currentFilesPath = "/content";
+    let currentFilesFilter = "";
+
+    async function renderFiles(container) {
+      if (!container) return;
+      container.innerHTML = `
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; padding-bottom:8px; border-bottom:1px solid var(--colab-border-subtle); gap:4px; flex-wrap:wrap;">
+          <div style="display:flex; gap:4px;">
+            <button class="icon-btn" title="Upload to workspace" onclick="triggerSessionUpload()" style="padding:4px;"><span class="material-symbols-outlined" style="font-size:18px;">upload_file</span></button>
+            <button class="icon-btn" title="New folder" onclick="createWorkspaceFolder()" style="padding:4px;"><span class="material-symbols-outlined" style="font-size:18px;">create_new_folder</span></button>
+            <button class="icon-btn" title="Refresh" onclick="renderFiles(document.getElementById('drawerBody'))" style="padding:4px;"><span class="material-symbols-outlined" style="font-size:18px;">refresh</span></button>
+            <button class="icon-btn" title="Background processes" onclick="renderProcessesModal()" style="padding:4px;"><span class="material-symbols-outlined" style="font-size:18px;">terminal</span></button>
+            <button class="icon-btn" title="Mount Drive" onclick="mountColabDrive()" style="padding:4px;"><span class="material-symbols-outlined" style="font-size:18px;">add_to_drive</span></button>
+          </div>
+          <span style="font-size:11px; color:var(--colab-text-secondary); font-family:var(--colab-code-font);">${escapeHtml(currentFilesPath)}</span>
           <input type="file" id="sessionFileInput" style="display:none;" onchange="handleSessionFileUpload(this)" multiple />
         </div>
+        <input type="text" placeholder="Filter files..." value="${escapeHtml(currentFilesFilter)}" oninput="currentFilesFilter=this.value; loadFolderEntries(currentFilesPath, document.getElementById('fileTreeContainer'))" style="width:100%;box-sizing:border-box;margin-bottom:8px;padding:5px 8px;border-radius:4px;border:1px solid var(--colab-border-subtle);background:rgba(255,255,255,0.04);color:var(--colab-text-primary);font-size:12px;" />
         <div id="fileTreeContainer" style="font-size:12px; color:var(--colab-text-secondary);">Loading files...</div>
       `;
-      loadFolderEntries("/content", document.getElementById("fileTreeContainer"));
+      loadFolderEntries(currentFilesPath, document.getElementById("fileTreeContainer"));
     }
 
     function triggerSessionUpload() {
@@ -3188,43 +3521,54 @@ sys.modules['kaggle_secrets'].UserSecretsClient = _MockKaggleSecrets
       if (input) input.click();
     }
 
+    async function createWorkspaceFolder() {
+      const name = prompt("New folder name inside " + currentFilesPath + ":");
+      if (!name || !name.trim()) return;
+      const full = currentFilesPath.replace(/\/$/, "") + "/" + name.trim();
+      await fetch(`${API_BASE}/api/notebook/mkdir`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: full })
+      });
+      renderFiles(document.getElementById("drawerBody"));
+    }
+
     async function handleSessionFileUpload(input) {
       if (!input.files || input.files.length === 0) return;
       const fileList = Array.from(input.files);
       const treeContainer = document.getElementById("fileTreeContainer");
       if (treeContainer) treeContainer.innerHTML = `<div style="color:var(--colab-text-secondary); padding:8px 0;">Uploading ${fileList.length} file(s)...</div>`;
-      
-      for (const file of fileList) {
-        try {
-          const b64 = await new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(reader.result.split(',')[1]);
-            reader.onerror = reject;
-            reader.readAsDataURL(file);
-          });
-          await fetch(`${API_BASE}/v1/notebook/upload`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ filename: file.name, data: b64, path: "/content" })
-          });
-        } catch (err) {
-          console.error("Upload error:", err);
-        }
+      const fd = new FormData();
+      fd.append("path", currentFilesPath);
+      for (const file of fileList) fd.append("file", file, file.name);
+      try {
+        const res = await fetch(`${API_BASE}/api/notebook/upload`, { method: "POST", body: fd });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        showToast(`Uploaded ${fileList.length} file(s)`);
+      } catch (err) {
+        showToast("Upload failed: " + err.message);
       }
       renderFiles(document.getElementById("drawerBody"));
     }
 
     async function mountColabDrive() {
-      insertCell("code", "from google.colab import drive\\ndrive.mount('/content/drive')");
+      insertCell("code", "from google.colab import drive\ndrive.mount('/content/drive')");
       const lastCell = cells[cells.length - 1];
       if (lastCell) runCell(lastCell.id);
     }
 
     async function loadFolderEntries(dirPath, targetEl) {
       try {
-        const res = await fetch(`${API_BASE}/v1/notebook/files?path=${encodeURIComponent(dirPath)}`);
+        const res = await fetch(`${API_BASE}/api/notebook/files?path=${encodeURIComponent(dirPath)}`);
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
         const data = await res.json();
-        const entries = data.entries || [];
+        let entries = data.entries || [];
+        if (currentFilesFilter && dirPath === currentFilesPath) {
+          const q = currentFilesFilter.toLowerCase();
+          entries = entries.filter(e => e.name.toLowerCase().includes(q));
+        }
         if (entries.length === 0) {
           targetEl.innerHTML = `<div style="color:var(--colab-text-secondary); padding:6px 8px; font-style:italic;">Folder is empty</div>`;
           return;
@@ -3233,92 +3577,91 @@ sys.modules['kaggle_secrets'].UserSecretsClient = _MockKaggleSecrets
           if (e.is_dir) {
             return `
               <div class="file-tree-node">
-                <div class="drawer-item" onclick="toggleSubFolder('${e.path}', this)" style="display:flex; align-items:center; justify-content:space-between;">
+                <div class="drawer-item" onclick="toggleSubFolder('${escapeHtml(e.path)}', this)" style="display:flex; align-items:center; justify-content:space-between;">
                   <div style="display:flex; align-items:center; gap:6px; overflow:hidden;">
                     <span class="material-symbols-outlined sub-chevron" style="font-size:14px; transition:transform 0.15s;">chevron_right</span>
                     <span class="material-symbols-outlined" style="font-size:16px; color:var(--colab-orange);">folder</span>
-                    <span style="font-family:var(--colab-code-font); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${e.name}</span>
+                    <span style="font-family:var(--colab-code-font); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(e.name)}</span>
                   </div>
                   <div class="item-actions">
-                    <button class="file-action-btn" title="Copy path" onclick="copyFilePath('${e.path}', this, event)">
-                      <span class="material-symbols-outlined" style="font-size:15px;">content_copy</span>
-                    </button>
+                    <button class="file-action-btn" title="Copy path" onclick="copyFilePath('${escapeHtml(e.path)}', this, event)"><span class="material-symbols-outlined" style="font-size:15px;">content_copy</span></button>
+                    <button class="file-action-btn" title="Delete" onclick="deleteWorkspaceFile('${escapeHtml(e.path)}', event)"><span class="material-symbols-outlined" style="font-size:15px;">delete</span></button>
                   </div>
                 </div>
                 <div class="sub-folder-content" style="display:none; padding-left:18px;"></div>
               </div>
             `;
           } else {
-            const sizeStr = e.size != null ? (e.size > 1048576 ? (e.size / 1048576).toFixed(1) + ' MB' : (e.size > 1024 ? (e.size / 1024).toFixed(1) + ' KB' : e.size + ' B')) : '';
+            const sizeStr = nbHumanSize(e.size);
+            const fUrl = _nbFullUrl(e.url || `/api/notebook/file?path=${encodeURIComponent(e.path)}`);
             return `
-              <div class="drawer-item" style="display:flex; justify-content:space-between; align-items:center;">
+              <div class="drawer-item" onclick="openFilePreviewModal('${escapeHtml(fUrl)}','${escapeHtml(e.name)}','${escapeHtml(e.mime || "")}','${escapeHtml(e.preview_type || "binary")}',${Number(e.size || 0)})" style="display:flex; justify-content:space-between; align-items:center; cursor:pointer;">
                 <div style="display:flex; align-items:center; gap:6px; overflow:hidden;">
                   <span class="material-symbols-outlined" style="font-size:16px; color:var(--colab-text-secondary);">description</span>
-                  <span style="font-family:var(--colab-code-font); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${e.name}">${e.name}</span>
+                  <span style="font-family:var(--colab-code-font); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(e.name)}">${escapeHtml(e.name)}</span>
                 </div>
                 <span class="file-size" style="color:var(--colab-text-tertiary); font-size:11px; font-family:var(--colab-code-font); flex-shrink:0;">${sizeStr}</span>
                 <div class="item-actions">
-                  <button class="file-action-btn" title="Copy path" onclick="copyFilePath('${e.path}', this, event)">
-                    <span class="material-symbols-outlined" style="font-size:15px;">content_copy</span>
-                  </button>
-                  <button class="file-action-btn" title="Download" onclick="downloadFile('${e.path}', event)">
-                    <span class="material-symbols-outlined" style="font-size:15px;">download</span>
-                  </button>
+                  <button class="file-action-btn" title="Rename" onclick="renameWorkspaceFile('${escapeHtml(e.path)}', event)"><span class="material-symbols-outlined" style="font-size:15px;">edit</span></button>
+                  <button class="file-action-btn" title="Copy path" onclick="copyFilePath('${escapeHtml(e.path)}', this, event)"><span class="material-symbols-outlined" style="font-size:15px;">content_copy</span></button>
+                  <button class="file-action-btn" title="Download" onclick="downloadFile('${escapeHtml(e.path)}', event)"><span class="material-symbols-outlined" style="font-size:15px;">download</span></button>
+                  <button class="file-action-btn" title="Delete" onclick="deleteWorkspaceFile('${escapeHtml(e.path)}', event)"><span class="material-symbols-outlined" style="font-size:15px;">delete</span></button>
                 </div>
               </div>
             `;
           }
         }).join('');
       } catch (err) {
-        targetEl.innerHTML = `
-          <div class="file-tree-node">
-            <div class="drawer-item" onclick="toggleSubFolder('/content/sample_data', this)" style="display:flex; align-items:center; justify-content:space-between;">
-              <div style="display:flex; align-items:center; gap:6px; overflow:hidden;">
-                <span class="material-symbols-outlined sub-chevron" style="font-size:14px; transition:transform 0.15s;">chevron_right</span>
-                <span class="material-symbols-outlined" style="font-size:16px; color:var(--colab-orange);">folder</span>
-                <span style="font-family:var(--colab-code-font);">sample_data</span>
-              </div>
-              <div class="item-actions">
-                <button class="file-action-btn" title="Copy path" onclick="copyFilePath('/content/sample_data', this, event)">
-                  <span class="material-symbols-outlined" style="font-size:15px;">content_copy</span>
-                </button>
-              </div>
-            </div>
-            <div class="sub-folder-content" style="display:none; padding-left:18px;">
-              <div class="drawer-item" style="display:flex; justify-content:space-between; align-items:center;">
-                <div style="display:flex; align-items:center; gap:6px; overflow:hidden;">
-                  <span class="material-symbols-outlined" style="font-size:16px;">description</span>
-                  <span style="font-family:var(--colab-code-font);">california_housing_train.csv</span>
-                </div>
-                <div class="item-actions">
-                  <button class="file-action-btn" title="Copy path" onclick="copyFilePath('/content/sample_data/california_housing_train.csv', this, event)"><span class="material-symbols-outlined" style="font-size:15px;">content_copy</span></button>
-                  <button class="file-action-btn" title="Download" onclick="downloadFile('/content/sample_data/california_housing_train.csv', event)"><span class="material-symbols-outlined" style="font-size:15px;">download</span></button>
-                </div>
-              </div>
-              <div class="drawer-item" style="display:flex; justify-content:space-between; align-items:center;">
-                <div style="display:flex; align-items:center; gap:6px; overflow:hidden;">
-                  <span class="material-symbols-outlined" style="font-size:16px;">description</span>
-                  <span style="font-family:var(--colab-code-font);">mnist_train_small.csv</span>
-                </div>
-                <div class="item-actions">
-                  <button class="file-action-btn" title="Copy path" onclick="copyFilePath('/content/sample_data/mnist_train_small.csv', this, event)"><span class="material-symbols-outlined" style="font-size:15px;">content_copy</span></button>
-                  <button class="file-action-btn" title="Download" onclick="downloadFile('/content/sample_data/mnist_train_small.csv', event)"><span class="material-symbols-outlined" style="font-size:15px;">download</span></button>
-                </div>
-              </div>
-              <div class="drawer-item" style="display:flex; justify-content:space-between; align-items:center;">
-                <div style="display:flex; align-items:center; gap:6px; overflow:hidden;">
-                  <span class="material-symbols-outlined" style="font-size:16px;">description</span>
-                  <span style="font-family:var(--colab-code-font);">README.md</span>
-                </div>
-                <div class="item-actions">
-                  <button class="file-action-btn" title="Copy path" onclick="copyFilePath('/content/sample_data/README.md', this, event)"><span class="material-symbols-outlined" style="font-size:15px;">content_copy</span></button>
-                  <button class="file-action-btn" title="Download" onclick="downloadFile('/content/sample_data/README.md', event)"><span class="material-symbols-outlined" style="font-size:15px;">download</span></button>
-                </div>
-              </div>
-            </div>
-          </div>
-        `;
+        targetEl.innerHTML = `<div style="padding:8px;border:1px solid rgba(242,139,130,0.4);border-radius:6px;color:#f28b82;font-size:12px;">
+          <div>Failed to load files: ${escapeHtml(String(err.message || err))}</div>
+          <button class="nb-mini-btn" style="margin-top:6px;" onclick="renderFiles(document.getElementById('drawerBody'))">Retry</button>
+        </div>`;
       }
+    }
+
+    async function renameWorkspaceFile(oldPath, evt) {
+      if (evt) evt.stopPropagation();
+      const base = oldPath.split("/").pop();
+      const dir = oldPath.slice(0, oldPath.length - base.length);
+      const next = prompt("Rename to:", base);
+      if (!next || next.trim() === base) return;
+      await fetch(`${API_BASE}/api/notebook/rename`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ old_path: oldPath, new_path: dir + next.trim() })
+      });
+      renderFiles(document.getElementById("drawerBody"));
+    }
+
+    async function deleteWorkspaceFile(filePath, evt) {
+      if (evt) evt.stopPropagation();
+      if (!confirm(`Delete ${filePath}?`)) return;
+      await fetch(`${API_BASE}/api/notebook/file?path=${encodeURIComponent(filePath)}`, { method: "DELETE" });
+      renderFiles(document.getElementById("drawerBody"));
+    }
+
+    async function renderProcessesModal() {
+      const existing = document.getElementById("nbPreviewModal");
+      if (existing) existing.remove();
+      const modal = document.createElement("div");
+      modal.id = "nbPreviewModal";
+      modal.className = "nb-modal-backdrop";
+      modal.innerHTML = `<div class="nb-modal-card" onclick="event.stopPropagation()">
+        <div class="nb-modal-head"><span>Background Cell Processes</span><button class="nb-mini-btn" onclick="document.getElementById('nbPreviewModal')?.remove()">Close</button></div>
+        <div class="nb-modal-body" id="nbProcBody">Loading...</div>
+      </div>`;
+      modal.onclick = () => modal.remove();
+      document.body.appendChild(modal);
+      const res = await fetch(`${API_BASE}/api/notebook/processes`);
+      const data = await res.json();
+      const procs = data.processes || [];
+      const body = document.getElementById("nbProcBody");
+      body.innerHTML = procs.length === 0
+        ? "<div style='color:var(--colab-text-secondary);'>No active background cell processes.</div>"
+        : procs.map(p => `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px;border-bottom:1px solid var(--colab-border-subtle);gap:8px;">
+            <div style="font-family:var(--colab-code-font);font-size:12px;">PID ${p.pid} (${p.uptime_sec}s): ${escapeHtml(p.cmd)}</div>
+            <button class="nb-mini-btn" onclick="fetch('${API_BASE}/api/notebook/processes/${p.pid}',{method:'DELETE'}).then(()=>renderProcessesModal())">Stop</button>
+          </div>`).join("");
     }
 
     function copyFilePath(filePath, btnEl, evt) {
@@ -3353,7 +3696,7 @@ sys.modules['kaggle_secrets'].UserSecretsClient = _MockKaggleSecrets
       const filename = filePath.split("/").pop();
       showToast(`Downloading ${filename}...`);
       const link = document.createElement("a");
-      link.href = `${API_BASE}/v1/notebook/download?path=${encodeURIComponent(filePath)}`;
+      link.href = `${API_BASE}/api/notebook/file?path=${encodeURIComponent(filePath)}&download=1`;
       link.download = filename;
       document.body.appendChild(link);
       link.click();
