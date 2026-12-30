@@ -15974,6 +15974,27 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                 if _r: h["last_nightly_run"] = {"run_date": _r[0], "status": _r[1], "events_24h": _r[2], "bundle_sha12": _r[3]}
                 _vs = _con.execute("SELECT stage, api_retired, last_psi FROM vision_state WHERE id=1").fetchone()
                 if _vs: h["vision_state"] = {"stage": _vs[0], "api_retired": bool(_vs[1]), "psi": _vs[2]}
+                try:
+                    _ts = _con.execute("SELECT stage, api_retired, pool_rows, fail_days, psi, local_macro_f1, disambig_acc FROM topic_state WHERE id=1").fetchone()
+                    _cl = _con.execute("SELECT COUNT(*) FROM items WHERE COALESCE(topic_bucket,-1) >= 0").fetchone()[0]
+                    _tot = _con.execute("SELECT COUNT(*) FROM items").fetchone()[0]
+                    if _ts:
+                        h["topic_state"] = {"stage": _ts[0], "api_retired": bool(_ts[1]), "pool_rows": _ts[2], "fail_days": _ts[3], "psi": _ts[4], "local_macro_f1": _ts[5], "disambig_acc": _ts[6], "classified_items": _cl, "unclassified_items": max(0, _tot - _cl)}
+                except Exception: pass
+                try:
+                    _key_present = bool(os.environ.get("GROQ_API_KEY") or os.environ.get("MEDIA_LLM_API_KEY") or os.path.exists(os.path.expanduser("~/.frostbite.env")))
+                    _day = time.strftime("%Y-%m-%d", time.gmtime())
+                    _trow = _con.execute("SELECT calls, active_model, consecutive_errors FROM groq_usage_ledger WHERE day_utc=? AND purpose='text'", (_day,)).fetchone()
+                    _vrow = _con.execute("SELECT calls, active_model, consecutive_errors FROM groq_usage_ledger WHERE day_utc=? AND purpose='vision'", (_day,)).fetchone()
+                    h["groq_budget"] = {
+                        "key_present": _key_present,
+                        "text_calls_today": _trow[0] if _trow else 0, "text_cap": int(os.environ.get("GROQ_TEXT_DAILY_CAP", "200")),
+                        "vision_calls_today": _vrow[0] if _vrow else 0, "vision_cap": int(os.environ.get("GROQ_VISION_DAILY_CAP", "100")),
+                        "text_model": _trow[1] if _trow else "", "vision_model": _vrow[1] if _vrow else "",
+                        "text_status": "ok" if (_trow and _trow[2] == 0) else ("local_only" if not _key_present else "idle"),
+                        "vision_status": "ok" if (_vrow and _vrow[2] == 0) else ("local_only" if not _key_present else "idle"),
+                    }
+                except Exception: pass
                 _con.close()
             except Exception: pass
             try:

@@ -20,6 +20,7 @@ class FrostbiteClient:
         self._recent: Deque[bool] = collections.deque(maxlen=20)
         self.outbox: Deque[Tuple[str, Dict[str, Any]]] = collections.deque(maxlen=outbox_maxlen)
         self._seen_posts: collections.OrderedDict[str, bool] = collections.OrderedDict()
+        self._hydrated_raw: collections.OrderedDict[str, bool] = collections.OrderedDict()
     def _allow_request(self) -> bool:
         with self._lock:
             if self.state == "CLOSED": return True
@@ -64,17 +65,23 @@ class FrostbiteClient:
                 pid = str(p.get("id") or p.get("postId") or p.get("post_id") or "").strip()
                 if not pid or pid in seen_h: continue
                 seen_h.add(pid); hints.append(pid)
-                with self._lock: known = pid in self._seen_posts
+                with self._lock: known = pid in self._seen_posts and pid in self._hydrated_raw
                 if not known:
-                    unseen.append({"post_id": pid, "author_id": str(p.get("author") or p.get("authorId") or "anon").replace("\x00", "")[:64], "text": str(p.get("text") or p.get("caption") or p.get("title") or pid).replace("\x00", "")[:1200], "media_url": str(p.get("image") or p.get("mediaUrl") or p.get("videoUrl") or p.get("media_url") or "")[:512], "media_type": str(p.get("mediaType") or p.get("media_type") or "")[:32], "created_ts_ms": int(time.time() * 1000)})
+                    raw_t = str(p.get("text") or p.get("caption") or p.get("body") or p.get("title") or "").replace("\x00", "")[:2048]
+                    m_url = str(p.get("image") or p.get("mediaUrl") or p.get("videoUrl") or p.get("media_url") or "")[:512]
+                    unseen.append({"post_id": pid, "author_id": str(p.get("author") or p.get("authorId") or "anon").replace("\x00", "")[:64], "text": raw_t or pid, "raw_text": raw_t, "media_url": m_url, "media_type": str(p.get("mediaType") or p.get("media_type") or "")[:32], "created_ts_ms": int(time.time() * 1000)})
+            t_sync0 = time.monotonic()
             for i in range(0, len(unseen), 25):
+                if i > 0 and (time.monotonic() - t_sync0) >= 0.45: break
                 try:
                     c, _ = self._req_json("POST", "/v1/items/upsert", {"items": unseen[i:i+25]}, timeout_s=0.50)
                     if c == 200:
                         with self._lock:
                             for it in unseen[i:i+25]:
                                 self._seen_posts[it["post_id"]] = True
+                                self._hydrated_raw[it["post_id"]] = True
                                 if len(self._seen_posts) > 20000: self._seen_posts.popitem(last=False)
+                                if len(self._hydrated_raw) > 20000: self._hydrated_raw.popitem(last=False)
                 except Exception: pass
             if hints: payload = {**payload, "candidate_hint_ids": hints, "limit": max(int(payload.get("limit", 20)), min(200, len(hints)))}
         return self.rank(payload, timeout_s=0.25 if len(payload.get("candidate_hint_ids") or []) > 30 else self.hard_timeout_s)
