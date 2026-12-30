@@ -7363,6 +7363,30 @@ class _NotebookArtifactStore:
             if m and _orig_os_path_exists(m["path"]):
                 self.items.move_to_end(aid)
                 return dict(m)
+            if re.fullmatch(r"[A-Za-z0-9_-]{8,32}", str(aid or "")):
+                try:
+                    for fn in _orig_os_listdir(self.root):
+                        if fn == aid or fn.startswith(aid + "."):
+                            fp = os.path.join(self.root, fn)
+                            if _orig_os_path_exists(fp):
+                                with _orig_builtin_open(fp, "rb") as hf:
+                                    head = hf.read(64)
+                                mime, ptype = _detect_mime_and_preview(fn, head)
+                                meta = {
+                                    "id": aid,
+                                    "name": fn,
+                                    "path": fp,
+                                    "size": _orig_os_path_getsize(fp),
+                                    "mime": mime,
+                                    "preview_type": ptype,
+                                    "url": f"/api/notebook/artifact/{aid}",
+                                    "download_url": f"/api/notebook/artifact/{aid}?download=1",
+                                    "created_at": time.time(),
+                                }
+                                self.items[aid] = meta
+                                return dict(meta)
+                except Exception:
+                    pass
             return None
 
 _notebook_artifacts = _NotebookArtifactStore()
@@ -8219,7 +8243,7 @@ class ColabSubprocessProxy:
         self._orig_run = real_sub.run
         self._orig_Popen = real_sub.Popen
         for attr in dir(real_sub):
-            if not attr.startswith("__"):
+            if not attr.startswith("__") and attr not in ("run", "Popen", "call", "check_output"):
                 try:
                     setattr(self, attr, getattr(real_sub, attr))
                 except Exception:
@@ -15771,11 +15795,11 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
                 "X-Frostbite-Model": "legacy:py:legacy",
                 "X-Frostbite-Rank-MLP": "0",
                 "X-Frostbite-Fallback": "1",
-                "X-Frostbite-Fallback-Reason": "uds_disabled" if os.environ.get("FROSTBITE_UDS_ENABLED") != "1" else "unknown",
+                "X-Frostbite-Fallback-Reason": "uds_disabled" if os.environ.get("FROSTBITE_UDS_ENABLED", "1") != "1" else "unknown",
                 "X-Frostbite-Rank-Ms": "0.0",
                 "X-Frostbite-Served-By": "py-redmi9i",
             }
-            if os.environ.get("FROSTBITE_UDS_ENABLED") == "1":
+            if os.environ.get("FROSTBITE_UDS_ENABLED", "1") == "1":
                 try:
                     from adapters.frostbite.client import FrostbiteClient
                     if not hasattr(self.server, "_fb_client"):
@@ -15848,7 +15872,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             if not isinstance(payload, dict) or not isinstance(payload.get("events"), list):
                 self._fb_send(400, {"error": "events array required"})
                 return
-            if os.environ.get("FROSTBITE_UDS_ENABLED") != "1":
+            if os.environ.get("FROSTBITE_UDS_ENABLED", "1") != "1":
                 self._fb_send(202, {"status": "disabled_noop", "accepted": 0}, {"X-Frostbite-Engine": "legacy-py-fallback", "X-Frostbite-Fallback": "1"})
                 return
             from adapters.frostbite.client import FrostbiteClient
@@ -15861,7 +15885,7 @@ class MultiModalGatewayHandler(BaseHTTPRequestHandler):
             self._fb_send(400, {"error": str(e)})
 
     def handle_frostbite_proof(self):
-        if os.environ.get("FROSTBITE_UDS_ENABLED") != "1":
+        if os.environ.get("FROSTBITE_UDS_ENABLED", "1") != "1":
             self._fb_send(200, {"status": "disabled", "engine": "legacy-py-fallback"})
             return
         try:

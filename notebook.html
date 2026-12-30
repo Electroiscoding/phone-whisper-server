@@ -2374,8 +2374,8 @@
                     <span class="stream-badge-done">PHONE NATIVE</span>
                   `;
                 }
-                if (typeof currentDrawerTab !== "undefined" && currentDrawerTab === "files") {
-                  renderFiles(document.getElementById("drawerBody"));
+                if (typeof activeDrawerTab !== "undefined" && activeDrawerTab === "files" && document.getElementById("fileTreeContainer")) {
+                  loadFolderEntries(currentFilesPath, document.getElementById("fileTreeContainer"));
                 }
               }
             }
