@@ -338,7 +338,7 @@
         async function resolveDirectTunnel() {
             const now = Date.now();
             try {
-                const res = await fetch(`https://raw.githubusercontent.com/Electroiscoding/phone-whisper-server/main/endpoint.json?_t=${now}`, { cache: "no-store" });
+                const res = await fetch(`https://raw.githubusercontent.com/NeTuArk/phone-whisper-server/main/endpoint.json?_t=${now}`, { cache: "no-store" });
                 if (res.ok) {
                     const data = await res.json();
                     if (data.endpoint && data.endpoint.startsWith('https://')) {

@@ -6710,7 +6710,7 @@ python3 mobile/nuclear_watchdog.py</code></pre>
       }
 
       try {
-        const ghRaw = await fetch(`https://raw.githubusercontent.com/Electroiscoding/phone-whisper-server/main/endpoint.json?_t=${Date.now()}`, { cache: "no-store" }).then(r => r.json());
+        const ghRaw = await fetch(`https://raw.githubusercontent.com/NeTuArk/phone-whisper-server/main/endpoint.json?_t=${Date.now()}`, { cache: "no-store" }).then(r => r.json());
         if (ghRaw && ghRaw.endpoint && ghRaw.endpoint.startsWith("https://")) {
           const ghCandidate = ghRaw.endpoint.replace(/\/+$/, "");
           if (await probeOriginHealth(ghCandidate)) {

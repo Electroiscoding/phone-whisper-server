@@ -3,9 +3,9 @@
  * Automatically discovers live phone datacenter tunnel and reverse proxies requests.
  */
 
-const GITHUB_ENDPOINT_URL = "https://raw.githubusercontent.com/Electroiscoding/phone-whisper-server/main/endpoint.json";
-const GITHUB_API_ENDPOINT_URL = "https://api.github.com/repos/Electroiscoding/phone-whisper-server/contents/endpoint.json";
-const JSDELIVR_ENDPOINT_URL = "https://cdn.jsdelivr.net/gh/Electroiscoding/phone-whisper-server@main/endpoint.json";
+const GITHUB_ENDPOINT_URL = "https://raw.githubusercontent.com/NeTuArk/phone-whisper-server/main/endpoint.json";
+const GITHUB_API_ENDPOINT_URL = "https://api.github.com/repos/NeTuArk/phone-whisper-server/contents/endpoint.json";
+const JSDELIVR_ENDPOINT_URL = "https://cdn.jsdelivr.net/gh/NeTuArk/phone-whisper-server@main/endpoint.json";
 const DEFAULT_FALLBACK_ORIGIN = "https://varieties-translate-toolkit-root.trycloudflare.com";
 
 let liveRegisteredOrigin = null;
